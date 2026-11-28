@@ -1,4 +1,4 @@
-"""Streamlit demo: compare (before/after) -> interpret & verify -> rules -> catch-up.
+"""Streamlit demo: compare (before/after) -> interpret & verify -> knowledge learned.
 
 Run:  streamlit run app.py
 
@@ -7,6 +7,7 @@ so the Compare tab and the Interpret tab always show the same reading.
 "Run again" makes a new model call on purpose.
 """
 import json
+import re
 from pathlib import Path
 
 import streamlit as st
@@ -17,15 +18,18 @@ import llm
 import rules as rules_store
 import scoring
 
-st.set_page_config(page_title="Customer Request Interpreter", layout="wide")
+st.set_page_config(page_title="Customer Request Interpreter", layout="wide", initial_sidebar_state="collapsed")
 
 SAVED_FILE = Path(__file__).parent / "data" / "saved_results.json"
 STATE_LABEL = {"active": "🟢 active", "fading": "🟡 fading", "flagged": "🟠 flagged", "inactive": "⚪ inactive"}
 
 SS = st.session_state
 for key, default in [("cache", {}), ("result", None), ("result_from_cache", False), ("request", None),
-                     ("proposal", None), ("note", None), ("cmp_id", None)]:
+                     ("proposal", None), ("note", None), ("cmp_id", None),
+                     ("opt_model", config.DEFAULT_MODEL), ("opt_use_saved", False), ("opt_use_rules", True)]:
     SS.setdefault(key, default)
+
+ADMIN = False  # "Presenter tools" switch in the sidebar; set below
 
 
 # ---- shared results ---------------------------------------------------------
@@ -67,10 +71,70 @@ def reset_flow():
 
 
 # ---- display helpers ----------------------------------------------------------
+def source_labels(customer: dict, all_rules: list) -> dict:
+    """Evidence ids (h4, L1, r001) -> words a visitor can read."""
+    labels = {}
+    for h in customer["history"]:
+        src = {"ERP": "ERP order", "call_note": "call note"}.get(h["source"], h["source"].replace("_", " "))
+        labels[h["id"]] = f"{src}, {h['date']}"
+    for i in customer["installed_base"]:
+        labels[i["id"]] = f"installed base, Line {i['line']} {i['equipment'].lower()}"
+    for r in all_rules:
+        labels[r["rule_id"]] = f"{r.get('taught_by', 'a specialist')}'s knowledge"
+    return labels
+
+
+def cap(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def readable(text: str, labels: dict) -> str:
+    """Replace evidence ids with readable source names."""
+    text = str(text)
+    m = re.match(r"^\s*([hLr]\d+)\s*:\s*", text)
+    if m and m.group(1) in labels:
+        text = f"**{cap(labels[m.group(1)])}:** " + text[m.end():]
+    text = re.sub(r"\b(?:the )?(?:approved |learned )?(?:rules?|knowledge(?: item)?) (?=r\d+\b)", "", text)
+    text = re.sub(r"\b[Aa]ccording to (?:instruction |rule )?\d+,\s*", "", text)
+    text = re.sub(r"\b(?:instruction|rule) \d+\b", "the instructions", text)
+    return re.sub(r"\b([hLr]\d+)\b", lambda x: labels.get(x.group(1), x.group(1)), text)
+
+
+def context_panel(customer: dict, sender: str = "", message: str = "") -> None:
+    """What the system knows before it reads the message, so visitors see why it is ambiguous."""
+    with st.container(border=True):
+        if message:
+            st.markdown(f"**Message from {sender}:** “{message}”")
+        contact = next((c for c in customer["contacts"] if c["name"] == sender), None)
+        who = f" · From: {contact['name']}, {contact['role'].lower()}" if contact else ""
+        st.caption(f"Customer: **{customer['name']}**, {customer['location']} · customer since "
+                   f"{customer['customer_since']} · account manager {customer['account_manager']} (on holiday){who}")
+        cols = st.columns(len(customer["installed_base"]))
+        for col, i in zip(cols, customer["installed_base"]):
+            col.markdown(f"**Line {i['line']}** · {i['equipment']}  \n`{i['drive']}`")
+
+
+def gold_box(req: dict, customer: dict) -> None:
+    g = req.get("gold") or {}
+    if not g:
+        return
+    products = {x["part"]: x for x in interpreter.load_products()["parts"]}
+    gp = g.get("part", "")
+    line = next((f"Line {i['line']} ({i['equipment'].lower()})"
+                 for i in customer["installed_base"] if i["drive"] == gp), "")
+    kw = products.get(gp, {}).get("rating_kw")
+    part_text = f"**{gp}**" + (f", {kw:g} kW drive" if kw else "") + (f" · {line}" if line else "")
+    st.markdown(f"**Part:** {part_text}")
+    opts = g.get("options") or []
+    st.markdown("**Extras:** " + (", ".join(opts) if opts else "none"))
+    if g.get("ask"):
+        st.markdown(f"**What Anna knows / would ask:** {g['ask']}")
+
+
 def rule_card(rule: dict, removable: bool = False) -> None:
     state = scoring.rule_state(rule)
     with st.container(border=True):
-        st.markdown(f"**Rule {rule['rule_id']}** · {STATE_LABEL.get(state, state)} · "
+        st.markdown(f"**Knowledge {rule['rule_id']}** · {STATE_LABEL.get(state, state)} · "
                     f"line: {rule['scope'].get('line', 'all')}")
         st.write(rule["text"])
         st.caption(
@@ -87,7 +151,7 @@ def rule_card(rule: dict, removable: bool = False) -> None:
             elif c1.button("Flag for review", key=f"flag_{rule['rule_id']}"):
                 rules_store.set_status(rule["rule_id"], "flagged")
                 st.rerun()
-            if c2.button("Remove this rule", key=f"del_{rule['rule_id']}"):
+            if c2.button("Remove", key=f"del_{rule['rule_id']}"):
                 rules_store.delete_rule(rule["rule_id"])
                 clear_results()
                 st.rerun()
@@ -97,80 +161,90 @@ def score_line(sc: dict) -> str:
     return f"**{sc['value']}%** :{sc['colour']}-background[{sc['band']}]"
 
 
-def why_box(sc: dict) -> None:
+def why_box(sc: dict, labels: dict) -> None:
     with st.container(border=True):
         st.markdown("**Why this score?**")
         for pts, text in sc["reasons"]:
-            st.markdown(f"`{pts:+d}`  {text}")
-        st.markdown(f"**= {sc['value']}%**")
-        if sc.get("ignored"):
+            if pts == 0:
+                continue  # lines that add nothing are noise for visitors
+            st.markdown(f"`{pts:+d}`  {readable(text, labels)}")
+        raw = sc.get("raw", sc["value"])
+        if raw < sc["value"]:
+            st.markdown(f"**= {raw} → shown as {sc['value']}%** (lowest score shown)")
+        else:
+            st.markdown(f"**= {sc['value']}%**")
+        st.caption("Calculated by code from evidence it has checked, not the model's own opinion.")
+        if ADMIN and sc.get("ignored"):
             st.caption("Ignored (the model cited ids that are not in the data): " + ", ".join(sc["ignored"]))
 
 
 def show_result(result: dict, customer: dict, key: str, show_rules: bool = True) -> None:
-    """The full card: part, score, why, evidence with sources, gaps, question, alternatives."""
-    interpreter.add_scores(result, customer)  # re-score: rule confirmations may have changed
+    """Visible: reading, part, confidence, what is unsure, question to ask.
+    Everything else (score details, knowledge cards, evidence, next steps, alternatives) is folded away."""
+    interpreter.add_scores(result, customer)  # re-score: confirmations may have changed
     interps = result["interpretations"]
-    st.caption(f"Model: `{result.get('model', 'not recorded')}`")
+    if ADMIN:
+        st.caption(f"Model: `{result.get('model', 'not recorded')}`")
     if not interps:
         st.warning("The model returned no interpretation. Try again.")
         return
     top = interps[0]
     all_rules = rules_store.load_rules()
     lookup = interpreter.evidence_lookup(customer, all_rules)
+    labels = source_labels(customer, all_rules)
+    by_id = {r["rule_id"]: r for r in all_rules}
+    used = [by_id[r] for r in top["score"]["rules_used"] if r in by_id] if show_rules else []
 
+    # ---- always visible ----
     st.markdown(f"**{top['summary']}**")
     c1, c2 = st.columns(2)
     c1.metric("Part", top["part"])
     c2.markdown("Confidence")
     c2.markdown(score_line(top["score"]))
     if top["options"]:
-        st.markdown("Options: " + ", ".join(f"`{o}`" for o in top["options"]))
-    why_box(top["score"])
-
-    if show_rules:
-        by_id = {r["rule_id"]: r for r in all_rules}
-        for rid in top["score"]["rules_used"]:
-            if rid in by_id:
-                rule_card(by_id[rid])
-
-    st.markdown("**Evidence and where it came from**")
-    for item in top["evidence"]:
-        st.markdown(f"- {item}")
-    ids = interpreter.evidence_ids(top["evidence"])
-    with st.expander("Source entries behind this", expanded=True):
-        shown = [i for i in ids if i in lookup]
-        if not shown:
-            st.caption("No source entries cited.")
-        for i in shown:
-            st.markdown(f"**{i}**: {lookup[i]}")
-
+        st.markdown("Extras: " + ", ".join(f"`{o}`" for o in top["options"]))
+    if used:
+        st.markdown("💡 **Knowledge used:** " + " · ".join(
+            f"{r.get('taught_by', 'a specialist')}: “{r['text']}”" for r in used))
     if result.get("missing_specs"):
-        st.markdown("**Missing to pick the part**")
-        for m in result["missing_specs"]:
-            st.markdown(f"- {m}")
+        st.warning("**Check before acting – the assistant does not know:**  \n"
+                   + "  \n".join(f"• {m}" for m in result["missing_specs"]))
     if result.get("uncertainties"):
-        st.markdown("**Not sure about**")
-        for u in result["uncertainties"]:
-            st.markdown(f"- {u}")
+        st.markdown("**Not sure about:**  \n" + "  \n".join(f"• {u}" for u in result["uncertainties"]))
     if result.get("question_to_ask"):
-        st.info(f"Ask the customer: {result['question_to_ask']}")
-    if result.get("next_steps"):
-        st.markdown("**Suggested next steps**")
-        for s in result["next_steps"]:
-            st.markdown(f"- {s}")
+        st.info(f"**Ask the customer:** {result['question_to_ask']}")
     for w in result.get("warnings", []):
         st.warning(w)
+    why_box(top["score"], labels)
 
+    # ---- folded away, open when needed ----
+    if used:
+        with st.expander(f"Knowledge details ({len(used)})"):
+            for r in used:
+                rule_card(r)
+    with st.expander("Evidence and sources"):
+        for item in top["evidence"]:
+            item = re.sub(r"^Model reasoning:", "**How the assistant reasoned:**", item)
+            st.markdown(f"- {readable(item, labels)}")
+        shown = [i for i in interpreter.evidence_ids(top["evidence"]) if i in lookup]
+        if shown:
+            st.markdown("**Original records**")
+            for i in shown:
+                st.markdown(f"- **{cap(labels.get(i, i))}**: {re.sub(r'  [(]source: .*[)]$', '', lookup[i])}")
+    if result.get("next_steps"):
+        with st.expander("Suggested next steps"):
+            for step in result["next_steps"]:
+                st.markdown(f"- {step}")
     if len(interps) > 1:
-        with st.expander(f"Alternative readings ({len(interps) - 1})"):
+        with st.expander(f"Other possible readings ({len(interps) - 1})"):
             for alt in interps[1:]:
                 st.markdown(f"**{alt['summary']}**  \nPart `{alt['part']}` · {score_line(alt['score'])}")
                 for e in alt["evidence"]:
-                    st.markdown(f"- {e}")
-
-    with st.expander("Debug: prompt sent to the model"):
-        st.code(result.get("prompt", ""), language=None)
+                    e = re.sub(r"^Model reasoning:", "**How the assistant reasoned:**", e)
+                    st.markdown(f"- {readable(e, labels)}")
+    if ADMIN:
+        with st.expander("Debug: prompt sent to the model"):
+            st.code(result.get("prompt", ""), language=None)
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -180,32 +254,41 @@ def available_models() -> list:
 
 # ---- sidebar ---------------------------------------------------------------
 with st.sidebar:
-    st.header("Setup")
-    models = available_models()
-    if models:
-        idx = models.index(config.DEFAULT_MODEL) if config.DEFAULT_MODEL in models else 0
-        config.MODEL = st.selectbox("Model (from LM Studio)", models, index=idx, key="model_pick",
-                                    help="All models downloaded in LM Studio. The first call to a new model "
-                                         "can be slow while LM Studio loads it.")
-    else:
-        st.warning("Could not reach LM Studio to list models. Is the server running?")
-        config.MODEL = st.text_input("Model name", config.DEFAULT_MODEL, key="model_pick_text")
-    if st.button("Refresh model list"):
-        available_models.clear()
-        st.rerun()
-    st.caption(f"Temperature {config.TEMPERATURE} · server `{config.BASE_URL}`")
-    user = st.text_input("Specialist on duty", "Mikko", help="Shown as the teacher of new rules.")
-    use_saved = st.toggle("Use saved results (no model call)", value=False,
-                          help="For the event table: both tabs show the saved good run instead of calling the model.")
-    use_rules = st.toggle("Use learned rules (tab 2)", value=True,
-                          help="Only affects tab 2. The Compare tab always shows both.")
-    st.divider()
+    user = st.text_input("Specialist on duty", "Mikko", help="Shown as the person who added new knowledge.")
     st.caption(f"Learned rules: {len(rules_store.load_rules())}")
-    if st.button("Reset rules and log (start demo from zero)"):
-        rules_store.reset_all()
-        reset_flow()
-        clear_results()
-        st.rerun()
+    st.divider()
+    ADMIN = st.toggle("Presenter tools", value=False,
+                      help="Model choice, saved results, the knowledge switch, reset and debug views. "
+                           "Keep this off while visitors watch.")
+    if ADMIN:
+        models = available_models()
+        if models:
+            cur = SS.opt_model if SS.opt_model in models else (
+                config.DEFAULT_MODEL if config.DEFAULT_MODEL in models else models[0])
+            SS.opt_model = st.selectbox("Model (from LM Studio)", models, index=models.index(cur),
+                                        help="All models downloaded in LM Studio. The first call to a new "
+                                             "model can be slow while LM Studio loads it.")
+        else:
+            st.warning("Could not reach LM Studio to list models. Is the server running?")
+            SS.opt_model = st.text_input("Model name", SS.opt_model)
+        if st.button("Refresh model list"):
+            available_models.clear()
+            st.rerun()
+        st.caption(f"Temperature {config.TEMPERATURE} · server `{config.BASE_URL}`")
+        SS.opt_use_saved = st.toggle("Use saved results (no model call)", value=SS.opt_use_saved,
+                                     help="For the event table: both tabs show the saved good run.")
+        SS.opt_use_rules = st.toggle("Use learned knowledge (tab 2)", value=SS.opt_use_rules,
+                                     help="Only affects tab 2. The Compare tab always shows both.")
+        st.divider()
+        sure = st.checkbox("I want to delete the knowledge added in the demo and the log (Anna's starting knowledge stays)")
+        if st.button("Reset knowledge and log", disabled=not sure):
+            rules_store.reset_all()
+            reset_flow()
+            clear_results()
+            st.rerun()
+    config.MODEL = SS.opt_model
+    use_saved = SS.opt_use_saved
+    use_rules = SS.opt_use_rules
 
 # saved runs go into the shared store, so both tabs show them
 if use_saved:
@@ -218,10 +301,10 @@ if use_saved:
 
 st.title("Customer Request Interpreter")
 st.caption("Anna is on holiday and Mikko covers her customers. A customer sends a vague request. "
-           "Anna's knowledge, captured as learned rules, tells Mikko what the customer actually means.")
+           "Anna's knowledge, captured as learned knowledge, tells Mikko what the customer actually means.")
 
-tab_compare, tab_interpret, tab_rules, tab_catchup = st.tabs(
-    ["1. Compare: before / after", "2. Interpret & verify", "3. Rules learned", "4. Anna's catch-up"]
+tab_compare, tab_interpret, tab_rules = st.tabs(
+    ["1. Compare: before / after", "2. Interpret & verify", "3. Knowledge learned"]
 )
 
 # ---- tab 1: compare ------------------------------------------------------------
@@ -231,6 +314,7 @@ with tab_compare:
     default_idx = next((i for i, r in enumerate(all_requests) if r["id"] == 7), 0)
     pick = st.selectbox("Incoming request", list(labels), index=default_idx, key="cmp_pick")
     req = labels[pick]
+    context_panel(interpreter.load_customer(req["customer_id"]), req["sender"], req["text"])
 
     b1, b2, _ = st.columns([1, 1, 4])
     run = b1.button("Compare", type="primary", key="cmp_btn")
@@ -257,7 +341,7 @@ with tab_compare:
         with left:
             with st.container(border=True):
                 st.markdown("#### ❌ Without Anna's knowledge")
-                st.caption("No learned rules. This is what a newcomer, or a plain chatbot, would do.")
+                st.caption("No learned knowledge. This is what a newcomer, or a plain chatbot, would do.")
                 if bi:
                     b = bi[0]
                     wrong = (b["part"] != gold) if gold else (ai and b["part"] != ai[0]["part"])
@@ -272,28 +356,18 @@ with tab_compare:
         with right:
             with st.container(border=True):
                 st.markdown("#### ✅ With Anna's knowledge")
-                st.caption("The same request, read with the rules Anna taught the system.")
+                st.caption("The same request, read with the knowledge Anna and the team taught the system.")
                 if ai:
                     a = ai[0]
                     where = lines.get(a["current_part"], "")
                     st.markdown(f"### :green[{a['part']} {'· ' + where if where else ''}]")
                 show_result(after, customer, key="after")
 
-        g = req.get("gold") or {}
-        if g:
-            products = {x["part"]: x for x in interpreter.load_products()["parts"]}
-            gp = g.get("part", "")
-            line = next((f"Line {i['line']} ({i['equipment'].lower()})"
-                         for i in customer["installed_base"] if i["drive"] == gp), "")
-            kw = products.get(gp, {}).get("rating_kw")
+        if req.get("gold"):
             with st.container(border=True):
-                st.markdown("#### 🎯 Right answer (what an experienced specialist would say)")
-                part_text = f"**{gp}**" + (f", {kw:g} kW drive" if kw else "") + (f" · {line}" if line else "")
-                st.markdown(f"**Part:** {part_text}")
-                opts = g.get("options") or []
-                st.markdown("**Extras:** " + (", ".join(opts) if opts else "none"))
-                if g.get("ask"):
-                    st.markdown(f"**What to know / ask:** {g['ask']}")
+                st.markdown("#### 🎯 What Anna would say")
+                gold_box(req, customer)
+                gp = req["gold"].get("part", "")
                 checks = []
                 for name, res in (("Without Anna's knowledge", bi), ("With Anna's knowledge", ai)):
                     if res:
@@ -302,15 +376,15 @@ with tab_compare:
                 if checks:
                     st.caption("  ·  ".join(checks))
 
-        st.markdown(f"**How to read the score:** {scoring.LEGEND}.  \n"
-                    "The score is calculated from evidence (learned rules, past orders, missing information), "
-                    "not reported by the model itself. Without a learned rule it can never reach *Proceed*.")
-        st.caption("Tab 2 shows exactly these readings for the same request. Use 'Run again' for a new model call.")
-        if st.button("Save these readings as the backup for the event table"):
+        st.caption(f"Confidence: {scoring.LEGEND}. Calculated from checked evidence, not the model's own opinion. "
+                   "Without learned knowledge it can never reach Proceed.")
+        if ADMIN:
+            st.caption("Tab 2 shows exactly these readings for the same request. Use 'Run again' for a new model call.")
+        if ADMIN and st.button("Save these readings as the backup for the event table"):
             saved = load_saved()
             saved[str(req["id"])] = {"model": config.MODEL, "before": before, "after": after}
             save_saved(saved)
-            st.success("Saved. Turn on 'Use saved results' in the sidebar to show them without calling the model.")
+            st.success("Saved. Turn on 'Use saved results' under Presenter tools to show them without calling the model.")
 
 # ---- tab 2: interpret & verify -----------------------------------------------
 with tab_interpret:
@@ -329,8 +403,10 @@ with tab_interpret:
     else:
         base = options[choice]
         request = {"id": base["id"], "customer_id": customer_id, "sender": base["sender"], "text": base["text"]}
-        with st.expander("Gold answer (what an experienced specialist would say)"):
-            st.json(base["gold"])
+        with st.expander("🎯 What Anna would say (reference answer)"):
+            gold_box(base, customer)
+    if request["text"].strip():
+        context_panel(customer, request["sender"], request["text"] if choice != "Write my own..." else "")
 
     i1, i2, _ = st.columns([1, 1, 4])
     go = i1.button("Interpret", type="primary", disabled=not request["text"].strip())
@@ -348,9 +424,16 @@ with tab_interpret:
     result = SS.result
     if result:
         req = SS.request
-        st.caption(("Learned rules ON" if use_rules else "Learned rules OFF") + " · "
-                   + ("same reading as stored (Compare tab or earlier run)" if SS.result_from_cache else "new model call"))
-        st.subheader("Most likely meaning")
+        st.subheader("How the assistant reads this request")
+        n_known = len(rules_store.rules_for_customer(req["customer_id"]))
+        if use_rules:
+            st.markdown(f":green-background[**✅ With Anna's knowledge**] "
+                        f"The assistant used the {n_known} knowledge item(s) the team has taught it about this customer.")
+        else:
+            st.markdown(":red-background[**❌ Without Anna's knowledge**] "
+                        "The assistant only sees the customer data, like a newcomer would.")
+        if ADMIN:
+            st.caption("Stored reading" if SS.result_from_cache else "New model call")
         show_result(result, customer, key="interpret")
         interps = result["interpretations"]
         if interps:
@@ -363,7 +446,7 @@ with tab_interpret:
             decision_options += ["Correct: the customer meant something else"]
             decision = st.radio("Outcome of the call", decision_options, key="decision")
             reason = st.text_area(
-                "What did the customer actually mean? (short reason, becomes a rule)",
+                "What did the customer actually mean? (short reason, becomes knowledge)",
                 key="reason",
                 placeholder="e.g. The new drive must include the Profinet module, like the existing mixer drive.",
             )
@@ -375,7 +458,7 @@ with tab_interpret:
                         reading=top["summary"], action="confirmed", correction="", rule_id="",
                     )
                     used = ", ".join(top["score"]["rules_used"])
-                    SS.note = "Confirmed. Logged for Anna." + (f" Rule {used} gained one more confirmation." if used else "")
+                    SS.note = "Confirmed. Logged for Anna." + (f" Knowledge {used} gained one more confirmation." if used else "")
                     SS.proposal = None
                 else:
                     if decision.startswith("Pick alternative"):
@@ -388,7 +471,7 @@ with tab_interpret:
                     if not correction:
                         st.error("Please write what the customer actually meant.")
                     else:
-                        with st.spinner("Turning the correction into a rule..."):
+                        with st.spinner("Turning the correction into knowledge..."):
                             proposal = rules_store.propose_rule(customer["name"], req["text"], top, correction)
                         proposal["correction"] = correction
                         proposal["action"] = action
@@ -402,13 +485,13 @@ with tab_interpret:
             prop = SS.proposal
             if prop:
                 st.divider()
-                st.subheader("Proposed rule (review before it is saved)")
-                rule_text = st.text_area("Rule", prop["text"], key="rule_text")
+                st.subheader("Proposed knowledge (review before it is saved)")
+                rule_text = st.text_area("Knowledge", prop["text"], key="rule_text")
                 line_options = ["all"] + [str(i["line"]) for i in customer["installed_base"]]
                 default_idx = line_options.index(prop["line"]) if prop["line"] in line_options else 0
                 rule_line = st.selectbox("Applies to line", line_options, index=default_idx, key="rule_line")
                 c1, c2 = st.columns(2)
-                if c1.button("Approve and save rule", type="primary"):
+                if c1.button("Approve and save knowledge", type="primary"):
                     rule = rules_store.add_rule(
                         customer_id, rule_text, rule_line,
                         learned_from=f"{prop['action']} on request #{req['id']} ({req['sender']}: \"{req['text']}\")",
@@ -421,12 +504,12 @@ with tab_interpret:
                     )
                     clear_results()
                     SS.proposal = None
-                    SS.note = f"Rule {rule['rule_id']} saved. Run a similar request again to see the effect."
+                    SS.note = f"Knowledge {rule['rule_id']} saved. Run a similar request again to see the effect."
                     st.rerun()
                 if c2.button("Discard"):
                     rules_store.log_event(
                         request_id=req["id"], sender=req["sender"], message=req["text"],
-                        reading=top["summary"], action=prop["action"] + " (rule discarded)",
+                        reading=top["summary"], action=prop["action"] + " (knowledge discarded)",
                         correction=prop["correction"], rule_id="",
                     )
                     SS.proposal = None
@@ -437,34 +520,10 @@ with tab_interpret:
 # ---- tab 3: rules -------------------------------------------------------------
 with tab_rules:
     st.subheader("Knowledge learned from specialists")
-    st.caption("Confirmations make a rule stronger. A rule not confirmed for a year starts to fade. "
-               "A flagged rule waits for its owner to review it.")
+    st.caption("Confirmations make knowledge stronger. Knowledge not confirmed for a year starts to fade. "
+               "Flagged knowledge waits for its owner to review it.")
     all_rules = rules_store.load_rules()
     if not all_rules:
-        st.info("No rules yet. Correct an interpretation in tab 2 and approve the proposed rule.")
+        st.info("No knowledge yet. Correct an interpretation in tab 2 and approve the proposed knowledge.")
     for r in all_rules:
         rule_card(r, removable=True)
-
-# ---- tab 4: catch-up ----------------------------------------------------------
-with tab_catchup:
-    st.subheader("Welcome back, Anna")
-    log = rules_store.load_log()
-    all_rules = rules_store.load_rules()
-    to_check = [r for r in all_rules if scoring.rule_state(r) in ("flagged", "fading")]
-    if not log:
-        st.info("Nothing happened while you were away yet. Handle a request in tab 2.")
-    else:
-        corrections = [e for e in log if e["action"] != "confirmed"]
-        st.markdown(
-            f"While you were away, **{len(log)}** request(s) were handled, "
-            f"**{len(corrections)}** needed a correction, and **{len(all_rules)}** rule(s) are in the knowledge base."
-        )
-        st.markdown("**What happened**")
-        for e in log:
-            st.markdown(f"- `{e['time']}`  **{e['sender']}**: \"{e['message']}\"  \n  Assistant read it as: {e['reading']}  \n  Outcome: **{e['action']}**"
-                        + (f"  \n  Correction: {e['correction']}" if e["correction"] else "")
-                        + (f"  \n  New rule: `{e['rule_id']}`" if e["rule_id"] else ""))
-    if to_check:
-        st.markdown(f"**{len(to_check)} rule(s) to check** (manage them in tab 3)")
-        for r in to_check:
-            st.markdown(f"- `{r['rule_id']}` ({scoring.rule_state(r)}): {r['text']}")

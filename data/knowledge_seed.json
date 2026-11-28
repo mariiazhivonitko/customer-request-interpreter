@@ -1,0 +1,66 @@
+[
+  {
+    "rule_id": "r001",
+    "scope": {
+      "customer_id": "valkama",
+      "line": "all"
+    },
+    "type": "habit",
+    "text": "For Valkama Foods Oy, Teemu Hakala (maintenance lead) writes short, informal messages and rarely gives part numbers. Work out the part from the installed base and order history.",
+    "taught_by": "Anna",
+    "learned_from": "Added by Anna from her account notes, before her holiday",
+    "created": "2026-09-15",
+    "status": "approved",
+    "times_confirmed": 0,
+    "last_confirmed": "2026-09-15",
+    "version": 1
+  },
+  {
+    "rule_id": "r002",
+    "scope": {
+      "customer_id": "valkama",
+      "line": "all"
+    },
+    "type": "habit",
+    "text": "When Teemu Hakala says 'urgent', do not treat the request as an emergency because of that word alone. He says it about almost everything.",
+    "taught_by": "Anna",
+    "learned_from": "Added by Anna from her account notes, before her holiday",
+    "created": "2026-09-15",
+    "status": "approved",
+    "times_confirmed": 0,
+    "last_confirmed": "2026-09-15",
+    "version": 1
+  },
+  {
+    "rule_id": "r003",
+    "scope": {
+      "customer_id": "valkama",
+      "line": "all"
+    },
+    "type": "habit",
+    "text": "When Teemu Hakala says 'bigger' or 'stronger', he means a higher power rating, not a physically larger drive.",
+    "taught_by": "Anna",
+    "learned_from": "Added by Anna from her account notes, before her holiday",
+    "created": "2026-09-15",
+    "status": "approved",
+    "times_confirmed": 0,
+    "last_confirmed": "2026-09-15",
+    "version": 1
+  },
+  {
+    "rule_id": "r004",
+    "scope": {
+      "customer_id": "valkama",
+      "line": "all"
+    },
+    "type": "habit",
+    "text": "For Valkama Foods Oy, Sari Niemi (purchasing) is precise: she quotes part numbers and PO references, and cares about price and delivery date.",
+    "taught_by": "Anna",
+    "learned_from": "Added by Anna from her account notes, before her holiday",
+    "created": "2026-09-15",
+    "status": "approved",
+    "times_confirmed": 0,
+    "last_confirmed": "2026-09-15",
+    "version": 1
+  }
+]

@@ -8,6 +8,7 @@ import llm
 DATA = Path(__file__).parent / "data"
 RULES_FILE = DATA / "rules.json"
 LOG_FILE = DATA / "log.json"
+SEED_FILE = DATA / "knowledge_seed.json"  # Anna's starting knowledge, restored on reset
 
 RULE_SCHEMA = {
     "type": "object",
@@ -146,5 +147,6 @@ def log_event(**fields) -> None:
 
 
 def reset_all() -> None:
-    _write(RULES_FILE, [])
+    """Back to the start of the demo: only Anna's starting knowledge, empty log."""
+    _write(RULES_FILE, _read(SEED_FILE, []))
     _write(LOG_FILE, [])

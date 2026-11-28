@@ -4,12 +4,13 @@ The language model does NOT rate its own confidence (a small model stays confide
 even when it is wrong). Instead it names the evidence it used, this module checks
 that evidence against the data, and a simple formula turns it into a score:
 
-    learned rule backs the reading   +40 (active)  +20 (fading)  0 (flagged)
+    learned knowledge backs it       +40 (active, +20 for a general habit)  +20 (fading)  0 (flagged)
     a past order backs the part      +30
     nothing needed is missing        +20
     each missing spec                -15
     each other possible reading      -15
 
+The score is shown between 10% and 100%.
 Without a learned rule the score can never go above 50, so a reading the
 specialists have not taught the system is never marked "Proceed".
 """
@@ -17,14 +18,16 @@ import re
 from datetime import date
 
 W_RULE = {"active": 40, "fading": 20, "flagged": 0}
+W_HABIT = 20   # a general habit of a contact backs a reading less than a specific fact
 W_HISTORY = 30
 W_COMPLETE = 20
 W_GAP = -15
 FADE_DAYS = 365  # a rule not confirmed for this long starts to fade
+MIN_SCORE = 10   # never show 0%: a reading with weak evidence still shows "Questionable"
 
 # (lowest score, label, streamlit colour)
 BANDS = [(80, "Proceed", "green"), (50, "Check with customer", "orange"), (0, "Questionable", "red")]
-LEGEND = "0–50 questionable · 50–80 check with the customer · 80–100 proceed"
+LEGEND = "10–50 questionable · 50–80 check with the customer · 80–100 proceed"
 
 
 def rule_state(rule: dict, today=None) -> str:
@@ -79,15 +82,17 @@ def score(interp: dict, alternatives: list, missing: list, customer: dict, all_r
             continue
         rules_used.append(i)
         pts = W_RULE.get(state, 0)
+        if rule.get("type") == "habit":
+            pts = min(pts, W_HABIT)
         if best is None or pts > best[0]:
             best = (pts, i, state)
     if best:
         total += best[0]
         note = {"active": "", "fading": " (fading: not confirmed for over a year)",
                 "flagged": " (flagged: check with the customer)"}[best[2]]
-        reasons.append((best[0], f"Learned rule {best[1]} supports this reading{note}"))
+        reasons.append((best[0], f"{best[1]} supports this reading{note}"))
     else:
-        reasons.append((0, "No learned rule supports this reading"))
+        reasons.append((0, "No learned knowledge supports this reading"))
 
     # 2. past orders that mention the part
     parts = {p for p in (interp.get("part"), interp.get("current_part")) if p}
@@ -103,7 +108,7 @@ def score(interp: dict, alternatives: list, missing: list, customer: dict, all_r
             ignored.append(i)
     if matches:
         total += W_HISTORY
-        reasons.append((W_HISTORY, f"Past orders mention this drive ({', '.join(matches)})"))
+        reasons.append((W_HISTORY, f"Customer history mentions this drive ({', '.join(matches)})"))
     else:
         reasons.append((0, "No past order backs this drive"))
 
@@ -119,10 +124,11 @@ def score(interp: dict, alternatives: list, missing: list, customer: dict, all_r
         total += W_GAP
         reasons.append((W_GAP, f"Other possible reading: {alt.get('part', '')}"))
 
-    value = max(0, min(100, total))
+    value = max(MIN_SCORE, min(100, total))
     label, colour = band(value)
     return {
         "value": value,
+        "raw": total,  # before the 10% floor and the 100% cap
         "band": label,
         "colour": colour,
         "reasons": reasons,

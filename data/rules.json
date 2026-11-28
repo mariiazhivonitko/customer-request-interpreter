@@ -5,13 +5,14 @@
       "customer_id": "valkama",
       "line": "all"
     },
-    "text": "For Valkama Foods Oy, when Teemu uses terms like “bigger”, “stronger”, or “smaller” to describe a drive, he refers to the required power class (higher or lower), not physical size.",
-    "learned_from": "corrected on request #1 (Teemu Hakala: \"We need a new drive for the mixer line, same as before but a bit bigger. Rush.\")",
-    "created": "2026-11-17",
-    "status": "approved",
+    "type": "habit",
+    "text": "For Valkama Foods Oy, Teemu Hakala (maintenance lead) writes short, informal messages and rarely gives part numbers. Work out the part from the installed base and order history.",
     "taught_by": "Anna",
-    "times_confirmed": 3,
-    "last_confirmed": "2026-11-19",
+    "learned_from": "Added by Anna from her account notes, before her holiday",
+    "created": "2026-09-15",
+    "status": "approved",
+    "times_confirmed": 0,
+    "last_confirmed": "2026-09-15",
     "version": 1
   },
   {
@@ -20,13 +21,14 @@
       "customer_id": "valkama",
       "line": "all"
     },
-    "text": "For Valkama Foods Oy, when Teemu mentions 'the bakery line', it refers to Line 4 (packaging line).",
-    "learned_from": "corrected on request #7 (Teemu Hakala: \"The bakery line drive is acting up again, we need a spare.\")",
-    "created": "2026-11-17",
-    "status": "approved",
+    "type": "habit",
+    "text": "When Teemu Hakala says 'urgent', do not treat the request as an emergency because of that word alone. He says it about almost everything.",
     "taught_by": "Anna",
-    "times_confirmed": 6,
-    "last_confirmed": "2026-11-20",
+    "learned_from": "Added by Anna from her account notes, before her holiday",
+    "created": "2026-09-15",
+    "status": "approved",
+    "times_confirmed": 0,
+    "last_confirmed": "2026-09-15",
     "version": 1
   },
   {
@@ -35,13 +37,45 @@
       "customer_id": "valkama",
       "line": "all"
     },
-    "text": "For Valkama Foods Oy, when Teemu asks for a cheaper drive, he does not want a lower power class. Keep the same drive power rating as the installed drive, because it must match the motor. IP54 stays mandatory. Only price and optional extras can change.",
-    "learned_from": "corrected on request #5 (Teemu Hakala: \"Can we get a cheaper one this time? Same drive for the pump.\")",
-    "created": "2026-11-17",
-    "status": "approved",
+    "type": "habit",
+    "text": "When Teemu Hakala says 'bigger' or 'stronger', he means a higher power rating, not a physically larger drive.",
     "taught_by": "Anna",
-    "times_confirmed": 2,
-    "last_confirmed": "2026-11-18",
+    "learned_from": "Added by Anna from her account notes, before her holiday",
+    "created": "2026-09-15",
+    "status": "approved",
+    "times_confirmed": 0,
+    "last_confirmed": "2026-09-15",
+    "version": 1
+  },
+  {
+    "rule_id": "r004",
+    "scope": {
+      "customer_id": "valkama",
+      "line": "all"
+    },
+    "type": "habit",
+    "text": "For Valkama Foods Oy, Sari Niemi (purchasing) is precise: she quotes part numbers and PO references, and cares about price and delivery date.",
+    "taught_by": "Anna",
+    "learned_from": "Added by Anna from her account notes, before her holiday",
+    "created": "2026-09-15",
+    "status": "approved",
+    "times_confirmed": 0,
+    "last_confirmed": "2026-09-15",
+    "version": 1
+  },
+  {
+    "rule_id": "r005",
+    "scope": {
+      "customer_id": "valkama",
+      "line": "all"
+    },
+    "text": "For Valkama Foods Oy, when Teemu says 'the bakery line', interpret it as Line 4 (packaging line).",
+    "taught_by": "Mikko",
+    "learned_from": "corrected on request #7 (Teemu Hakala: \"The bakery line drive is acting up again, we need a spare.\")",
+    "created": "2026-11-27",
+    "status": "approved",
+    "times_confirmed": 0,
+    "last_confirmed": "2026-11-27",
     "version": 1
   }
 ]

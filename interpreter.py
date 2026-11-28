@@ -28,13 +28,13 @@ using ONLY the facts given below. Never invent facts, part numbers or stock.
 How to think:
 1. Find which production line / equipment the message refers to.
    For "like the X one but ..." the reference machine is X.
-2. Read the APPROVED RULES first. They come from experienced specialists and
-   override everything else.
+2. Read the LEARNED KNOWLEDGE first. It comes from experienced specialists and
+   overrides everything else, including how a contact usually writes.
 3. current_part = the drive installed on the machine used as the reference. For
    "like the X one but ..." the reference is machine X, not the machine the new
    drive is for. Otherwise it is the machine the message is about (see INSTALLED BASE).
 4. change = how the wanted drive relates to current_part, using the wording of the
-   message, the rules and the sender's style:
+   message and the learned knowledge:
    - "same": same power rating (same as before, spare, replacement, fault report)
    - "next_higher": one step up in power rating (for example bigger, stronger)
    - "next_lower": one step down in power rating (for example smaller, weaker)
@@ -44,10 +44,10 @@ How to think:
 6. options = add-on options (such as a module) that the history or installed base
    shows for the same machine.
 7. Give 1 to 3 interpretations, best first. Add an alternative only if the facts
-   really support another reading. If an approved rule settles the question, give
+   really support another reading. If learned knowledge settles the question, give
    only one interpretation.
 8. In 'evidence' list the ids you relied on (for example h4, L1, r001), each with a
-   short reason. Always include the id of every approved rule you applied.
+   short reason. Always include the id of every knowledge item (r...) you applied.
 9. Suggest ONE question the specialist can ask the customer by phone to confirm.
 10. If the message reports a problem and does not order anything, use change "same"
     and suggest diagnosing first in the next steps.
@@ -158,7 +158,7 @@ def _customer_text(customer: dict, sender: str) -> str:
         lines.append(f"- {h['id']} [{h['date']}, {h['source']}]: {h['text']}")
     contact = next((c for c in customer["contacts"] if c["name"] == sender), None)
     if contact:
-        lines.append(f"SENDER: {contact['name']} ({contact['role']}). Style: {contact['style']}")
+        lines.append(f"SENDER: {contact['name']} ({contact['role']})")
     else:
         lines.append(f"SENDER: {sender} (no profile known)")
     return "\n".join(lines)
@@ -166,8 +166,8 @@ def _customer_text(customer: dict, sender: str) -> str:
 
 def _rules_text(rule_list: list[dict]) -> str:
     if not rule_list:
-        return "APPROVED RULES: none yet."
-    lines = ["APPROVED RULES (follow these first)"]
+        return "LEARNED KNOWLEDGE: none yet."
+    lines = ["LEARNED KNOWLEDGE from specialists (follow this first)"]
     for r in rule_list:
         line = r["scope"].get("line", "all")
         scope = "all lines" if line in (None, "all") else f"line {line}"
