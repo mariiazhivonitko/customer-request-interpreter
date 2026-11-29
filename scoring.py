@@ -2,17 +2,19 @@
 
 The language model does NOT rate its own confidence (a small model stays confident
 even when it is wrong). Instead it names the evidence it used, this module checks
-that evidence against the data, and a simple formula turns it into a score:
+that evidence against the data (and looks for some evidence itself), and a simple
+formula turns it into a score. Full explanation: docs/confidence.md
 
-    learned knowledge backs it       +40 (active, +20 for a general habit)  +20 (fading)  0 (flagged)
+    learned knowledge backs it       +40 confirmed, +20 draft / habit / fading, 0 flagged
     a past order backs the part      +30
     nothing needed is missing        +20
     each missing spec                -15
-    each other possible reading      -15
+    each other reading from the model  -15
+    knowledge points to another line -15
+    nothing in the message points to the machine  -15
 
-The score is shown between 10% and 100%.
-Without a learned rule the score can never go above 50, so a reading the
-specialists have not taught the system is never marked "Proceed".
+The score is shown between 10% and 100%. Without confirmed knowledge it can never
+reach 80, so a reading the account manager has not confirmed is never marked "Proceed".
 """
 import re
 from datetime import date
@@ -200,7 +202,8 @@ def score(interp: dict, alternatives: list, missing: list, customer: dict, all_r
         reasons.append((W_GAP, f"Missing: {m}"))
     # Machines the code added because the message names none are the same doubt as the
     # "nothing points to" line above, so they are shown but not counted again.
-    for alt in [a for a in alternatives if not a.get("added_by_code")][:2]:
+    # An accepted substitute for the chosen part (PD-FC-045 for PD-FC-040) is the same reading.
+    for alt in [a for a in alternatives if not a.get("added_by_code") and not a.get("substitute_of")][:2]:
         total += W_GAP
         reasons.append((W_GAP, f"Other possible reading: {alt.get('part', '')}"))
 

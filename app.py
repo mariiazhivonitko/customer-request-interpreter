@@ -46,7 +46,7 @@ SS = st.session_state
 for key, default in [("cache", {}), ("result", None), ("result_from_cache", False), ("request", None),
                      ("proposal", None), ("note", None), ("cmp_id", None),
                      ("opt_model", config.DEFAULT_MODEL), ("opt_use_saved", False), ("opt_use_rules", True),
-                     ("show_compare", True), ("show_catchup", True), ("show_handover", True)]:
+                     ("show_compare", False), ("show_catchup", False), ("show_handover", False)]:
     SS.setdefault(key, default)
 
 ADMIN = False  # "Presenter tools" switch in the sidebar; set below
@@ -68,9 +68,9 @@ def knowledge_state(customer_id: str, use_rules: bool) -> str:
                     for r in sorted(items, key=lambda r: r["rule_id"])) or "none"
 
 
-def reading_key(req: dict, use_rules: bool) -> str:
+def reading_key(req: dict, use_rules: bool, knowledge: str = "") -> str:
     """Model-independent key, used for saved backups."""
-    return f"{req['id']}|{req['text']}|{knowledge_state(req['customer_id'], use_rules)}"
+    return f"{req['id']}|{req['text']}|{knowledge or knowledge_state(req['customer_id'], use_rules)}"
 
 
 def cache_key(req: dict, use_rules: bool) -> str:
@@ -99,12 +99,14 @@ def load_saved() -> list:
     return entries
 
 
-def save_reading(req: dict, use_rules: bool, result: dict) -> None:
-    """Save one reading as a backup. Replaces only a reading for the same request and knowledge."""
-    key = reading_key(req, use_rules)
+def save_reading(req: dict, use_rules: bool, result: dict, knowledge: str = "") -> None:
+    """Save one reading as a backup. Replaces only a reading for the same request and knowledge.
+    knowledge = the knowledge state when the reading was made (default: the current one)."""
+    knowledge = knowledge or knowledge_state(req["customer_id"], use_rules)
+    key = reading_key(req, use_rules, knowledge)
     entries = [e for e in load_saved() if e["key"] != key]
     entries.append({"key": key, "request": {k: req[k] for k in ("id", "customer_id", "sender", "text")},
-                    "knowledge": knowledge_state(req["customer_id"], use_rules), "model": config.MODEL,
+                    "knowledge": knowledge, "model": config.MODEL,
                     "saved_at": datetime.now().isoformat(timespec="seconds"), "result": result})
     SAVED_FILE.write_text(json.dumps({"version": 2, "entries": entries}, indent=2, ensure_ascii=False) + "\n",
                           encoding="utf-8")
@@ -318,7 +320,8 @@ def show_result(result: dict, customer: dict, key: str, show_rules: bool = True)
                 st.markdown(f"- {step}")
     if len(interps) > 1:
         st.markdown("**Other possible readings:**  \n" + "  \n".join(
-            f"• `{alt['part']}` · {alt['summary']} · {alt['score']['value']}%" for alt in interps[1:]))
+            (f"• `{alt['part']}` · accepted substitute for `{alt['substitute_of']}`, same machine" if alt.get("substitute_of")
+             else f"• `{alt['part']}` · {alt['summary']} · {alt['score']['value']}%") for alt in interps[1:]))
         with st.expander("Why these other readings?"):
             for alt in interps[1:]:
                 st.markdown(f"**{alt['summary']}**  \nPart `{alt['part']}` · {score_line(alt['score'])}")
@@ -509,15 +512,21 @@ with tab_interpret:
             try:
                 SS.result, SS.result_from_cache = get_result(request, use_rules, fresh=go_fresh)
                 SS.request = request
+                SS.result_with = use_rules
+                SS.result_knowledge = knowledge_state(request["customer_id"], use_rules)
             except Exception as exc:  # noqa: BLE001
                 st.error(str(exc))
 
+    if SS.result is not None and SS.get("result_with", use_rules) != use_rules:
+        reset_flow()  # the knowledge switch changed after this reading: do not show it under the wrong label
+        st.info("The knowledge switch changed. Press **Interpret** to read the request again.")
     result = SS.result
     if result:
         req = SS.request
+        made_with = SS.get("result_with", use_rules)
         st.subheader("How the assistant reads this request")
         n_known = len(rules_store.rules_for_customer(req["customer_id"]))
-        if use_rules:
+        if made_with:
             st.markdown(f":green-background[**✅ With Anna's knowledge**] "
                         f"The assistant used the {n_known} knowledge item(s) the team has taught it about this customer.")
         else:
@@ -525,11 +534,11 @@ with tab_interpret:
                         "The assistant only sees the customer data, like a newcomer would.")
         if ADMIN:
             st.caption("Stored reading" if SS.result_from_cache else "New model call")
-            st.caption(f"Knowledge in the prompt: {knowledge_state(req['customer_id'], use_rules)}")
+            st.caption(f"Knowledge in the prompt: {SS.get('result_knowledge') or knowledge_state(req['customer_id'], made_with)}")
             if st.button("Save this reading as the backup", key="save_interp",
                          help="Saved per request and knowledge state, so a reading before and after a "
                               "correction are kept separately. Other saved readings are not changed."):
-                save_reading(req, use_rules, result)
+                save_reading(req, made_with, result, knowledge=SS.get("result_knowledge", ""))
                 st.success("Saved. With 'Use saved results' on, this reading is shown for the same request "
                            "and the same knowledge, without calling the model.")
         show_result(result, customer, key="interpret")

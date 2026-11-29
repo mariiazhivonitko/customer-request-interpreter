@@ -65,7 +65,10 @@ The app has five tabs:
 - **Handover before holiday**: the three-step handover.
 
 Choose who is using the app (Mikko, covering, or Anna, the account manager) at the top of the sidebar.
-Model choice and saved results are under **Presenter tools** in the sidebar.
+**Presenter tools** in the sidebar hold the model choice, the knowledge switch for the Interpret tab
+and the tabs to show: Compare, catch-up and handover are hidden at start and can be switched on there. For a demo without a live model,
+save readings while the model runs (**Save this reading as the backup**) and switch on
+**Use saved results**: a saved reading is then shown for the same request and the same knowledge.
 
 ## Configuration
 
@@ -93,7 +96,12 @@ python3 evaluate.py --repeat 3      # three runs per request, to see how stable 
 python3 evaluate.py --split heldout # only requests not used to create knowledge items
 ```
 
-The "with knowledge" condition uses the items currently saved in `data/rules.json`.
+The "with knowledge" condition uses the items currently saved in `data/rules.json`; the results file
+lists which ones.
+
+Latest result (29 Nov 2026, `google/gemma-4-e4b`, 3 runs per request, knowledge r001–r007, file
+`results/eval_20261129_142536.md`): the right part for 4 of 7 requests without customer knowledge and
+6 of 7 with it, identical in all three runs. Every wrong answer was marked Questionable.
 
 ## Project structure
 
@@ -117,6 +125,8 @@ The "with knowledge" condition uses the items currently saved in `data/rules.jso
 ## Limitations
 
 - Tested on one fictional customer and a small set of requests, so results are indicative only.
+- "Like the mixer one but smaller" (request 2) still fails: the model does not start from the
+  reference machine. Not yet compared with experienced account specialists.
 - Confidence weights are hand-set starting values, not calibrated on real data.
 - Relevance is checked with simple rules: a knowledge item counts when its quoted wording (for example
   'the bakery line') appears in the message, and counts against a reading that names a different line.

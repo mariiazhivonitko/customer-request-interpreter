@@ -42,7 +42,7 @@
     "text": "Can we get a cheaper one this time? Same drive for the pump.",
     "gold": {"part": "PD-FC-150", "options": [], "ask": "IP54 is mandatory (washdown), so do not offer IP20; only drop optional extras"},
     "demo": true,
-    "split": "heldout"
+    "split": "train"
   },
   {
     "id": 6,

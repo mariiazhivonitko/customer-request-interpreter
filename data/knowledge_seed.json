@@ -62,5 +62,36 @@
     "times_confirmed": 0,
     "last_confirmed": "2026-09-15",
     "version": 1
+  },
+  {
+    "rule_id": "r006",
+    "scope": {
+      "customer_id": "valkama",
+      "line": "all"
+    },
+    "text": "When Teemu Hakala asks for a 'cheaper' drive, keep the same power rating and IP54 (washdown area): IP20 was rejected before. Only optional extras can be dropped to lower the price.",
+    "taught_by": "Anna",
+    "learned_from": "Added by Anna from her account notes, before her holiday",
+    "created": "2026-09-15",
+    "status": "approved",
+    "times_confirmed": 0,
+    "last_confirmed": "2026-09-15",
+    "version": 1,
+    "type": "habit"
+  },
+  {
+    "rule_id": "r007",
+    "scope": {
+      "customer_id": "valkama",
+      "line": "all"
+    },
+    "text": "For Valkama Foods Oy, a new or replacement drive for the Line 1 mixer always needs the Profinet module, like the installed one.",
+    "taught_by": "Anna",
+    "learned_from": "Added by Anna from her account notes, before her holiday",
+    "created": "2026-09-15",
+    "status": "approved",
+    "times_confirmed": 0,
+    "last_confirmed": "2026-09-15",
+    "version": 1
   }
 ]

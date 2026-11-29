@@ -318,11 +318,36 @@ def _used_knowledge(result: dict) -> bool:
     return not ("LEARNED KNOWLEDGE: none yet." in prompt or "APPROVED RULES: none yet." in prompt)
 
 
+def substitutes(products: dict) -> dict:
+    """part -> set of accepted substitutes, read from the catalogue notes (both directions)."""
+    subs = {}
+    for p in products["parts"]:
+        note = p.get("note", "")
+        if "substitute" in note:
+            for other in re.findall(r"PD-FC-\d+", note):
+                if other != p["part"]:
+                    subs.setdefault(p["part"], set()).add(other)
+                    subs.setdefault(other, set()).add(p["part"])
+    return subs
+
+
+def mark_substitutes(result: dict, products: dict) -> None:
+    """An accepted substitute for the top part is the same reading, not a different one."""
+    interps = result.get("interpretations") or []
+    if not interps:
+        return
+    subs = substitutes(products).get(interps[0]["part"], set())
+    for alt in interps[1:]:
+        if alt["part"] in subs:
+            alt["substitute_of"] = interps[0]["part"]
+
+
 def add_scores(result: dict, customer: dict) -> None:
     """Evidence-based confidence for every interpretation (see scoring.py).
     Only knowledge that was in the prompt can count, so the 'without knowledge' reading
     is never scored with knowledge the model did not have."""
     all_rules = rules_store.load_rules() if _used_knowledge(result) else []
+    mark_substitutes(result, load_products())
     interps = result["interpretations"]
     for k, it in enumerate(interps):
         others = interps[:k] + interps[k + 1:]

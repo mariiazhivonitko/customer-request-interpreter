@@ -21,3 +21,6 @@ __pycache__/
 # Temporary files
 *.patch
 *.log
+
+# Runtime data created by the app (account manager changes)
+data/account_owners.json
