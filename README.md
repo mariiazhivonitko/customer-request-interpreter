@@ -65,7 +65,7 @@ The app has five tabs:
 - **Handover before holiday**: the three-step handover.
 
 Choose who is using the app (Mikko, covering, or Anna, the account manager) at the top of the sidebar.
-Model choice, saved results and **Reset knowledge and log** are under **Presenter tools** in the sidebar.
+Model choice and saved results are under **Presenter tools** in the sidebar.
 
 ## Configuration
 
@@ -110,7 +110,7 @@ The "with knowledge" condition uses the items currently saved in `data/rules.jso
 | `data/products.json` | Fictional product catalogue |
 | `data/test_requests.json` | Test requests with reference answers (`split`: train or heldout) |
 | `data/rules.json` | Learned knowledge items |
-| `data/knowledge_seed.json` | Starting knowledge restored by **Reset knowledge and log** |
+| `data/knowledge_seed.json` | Anna's starting knowledge (a copy, used by `rules.reset_all()`) |
 | `docs/confidence.md` | How the confidence score is calculated |
 | `results/` | Saved evaluation runs |
 

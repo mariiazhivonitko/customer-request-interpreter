@@ -94,7 +94,7 @@ def _id_number(rule_id) -> int:
 def next_rule_id(rules=None) -> str:
     """Knowledge ids are never reused. Removed items keep their record, and numbers
     used by Anna's starting knowledge or mentioned in the log stay taken, so r005
-    always means the same item. Only 'Reset knowledge and log' starts numbering again
+    always means the same item. Only rules.reset_all() starts numbering again
     (after Anna's starting knowledge, so the first new item is r005)."""
     rules = load_rules() if rules is None else rules
     used = [r.get("rule_id", "") for r in rules]

@@ -45,7 +45,8 @@ def owner_of(rule_or_customer_id) -> str:
 SS = st.session_state
 for key, default in [("cache", {}), ("result", None), ("result_from_cache", False), ("request", None),
                      ("proposal", None), ("note", None), ("cmp_id", None),
-                     ("opt_model", config.DEFAULT_MODEL), ("opt_use_saved", False), ("opt_use_rules", True)]:
+                     ("opt_model", config.DEFAULT_MODEL), ("opt_use_saved", False), ("opt_use_rules", True),
+                     ("show_compare", True), ("show_catchup", True), ("show_handover", True)]:
     SS.setdefault(key, default)
 
 ADMIN = False  # "Presenter tools" switch in the sidebar; set below
@@ -368,16 +369,14 @@ with st.sidebar:
         st.caption(f"Temperature {config.TEMPERATURE} · server `{config.BASE_URL}`")
         SS.opt_use_saved = st.toggle("Use saved results (no model call)", value=SS.opt_use_saved,
                                      help="For the event table: both tabs show the saved good run.")
-        st.caption(f"Saved readings: {len(load_saved())}. Save them in tab 1 or tab 2 while the model is running.")
-        SS.opt_use_rules = st.toggle("Use learned knowledge (tab 2)", value=SS.opt_use_rules,
-                                     help="Only affects tab 2. The Compare tab always shows both.")
+        st.caption(f"Saved readings: {len(load_saved())}. Save them in the Compare or Interpret tab while the model is running.")
+        SS.opt_use_rules = st.toggle("Use learned knowledge (Interpret tab)", value=SS.opt_use_rules,
+                                     help="Only affects the Interpret tab. The Compare tab always shows both.")
         st.divider()
-        sure = st.checkbox("I want to delete the knowledge added in the demo and the log (Anna's starting knowledge stays)")
-        if st.button("Reset knowledge and log", disabled=not sure):
-            rules_store.reset_all()
-            reset_flow()
-            clear_results()
-            st.rerun()
+        st.caption("Tabs to show")
+        SS.show_compare = st.toggle("Compare: before / after", value=SS.show_compare, key="tg_compare")
+        SS.show_catchup = st.toggle("Anna's catch-up", value=SS.show_catchup, key="tg_catchup")
+        SS.show_handover = st.toggle("Handover before holiday", value=SS.show_handover, key="tg_handover")
     config.MODEL = SS.opt_model
     use_saved = SS.opt_use_saved
     use_rules = SS.opt_use_rules
@@ -389,88 +388,94 @@ st.title("Customer Request Interpreter")
 st.caption("Anna is on holiday and Mikko covers her customers. A customer sends a vague request. "
            "Anna's knowledge, captured as learned knowledge, tells Mikko what the customer actually means.")
 
-tab_compare, tab_interpret, tab_rules, tab_catchup, tab_handover = st.tabs(
-    ["1. Compare: before / after", "2. Interpret & verify", "3. Knowledge learned", "4. Anna's catch-up",
-     "5. Handover before holiday"]
-)
+TAB_DEFS = [("compare", "Compare: before / after", SS.show_compare),
+            ("interpret", "Interpret & verify", True),
+            ("rules", "Knowledge learned", True),
+            ("catchup", "Anna's catch-up", SS.show_catchup),
+            ("handover", "Handover before holiday", SS.show_handover)]
+_visible = [(k, label) for k, label, shown in TAB_DEFS if shown]
+_tabs = dict(zip([k for k, _ in _visible], st.tabs([f"{n}. {label}" for n, (_, label) in enumerate(_visible, 1)])))
+tab_compare, tab_interpret, tab_rules, tab_catchup, tab_handover = (
+    _tabs.get(k) for k in ("compare", "interpret", "rules", "catchup", "handover"))
 
 # ---- tab 1: compare ------------------------------------------------------------
-with tab_compare:
-    all_requests = interpreter.load_requests()
-    labels = {f"#{r['id']}  {r['sender']}: \"{r['text']}\"": r for r in all_requests}
-    default_idx = next((i for i, r in enumerate(all_requests) if r["id"] == 7), 0)
-    pick = st.selectbox("Incoming request", list(labels), index=default_idx, key="cmp_pick")
-    req = labels[pick]
-    context_panel(interpreter.load_customer(req["customer_id"]), req["sender"], req["text"])
+if tab_compare is not None:
+    with tab_compare:
+        all_requests = interpreter.load_requests()
+        labels = {f"#{r['id']}  {r['sender']}: \"{r['text']}\"": r for r in all_requests}
+        default_idx = next((i for i, r in enumerate(all_requests) if r["id"] == 7), 0)
+        pick = st.selectbox("Incoming request", list(labels), index=default_idx, key="cmp_pick")
+        req = labels[pick]
+        context_panel(interpreter.load_customer(req["customer_id"]), req["sender"], req["text"])
 
-    b1, b2, _ = st.columns([1, 1, 4])
-    run = b1.button("Compare", type="primary", key="cmp_btn")
-    rerun = b2.button("Run again", key="cmp_rerun", help="New model calls, replacing the stored readings.")
-    if run or rerun:
-        try:
-            with st.spinner("Reading the request without Anna's knowledge..."):
-                get_result(req, False, fresh=rerun)
-            with st.spinner("Reading it again with Anna's knowledge..."):
-                get_result(req, True, fresh=rerun)
-            SS.cmp_id = req["id"]
-        except Exception as exc:  # noqa: BLE001
-            st.error(str(exc))
+        b1, b2, _ = st.columns([1, 1, 4])
+        run = b1.button("Compare", type="primary", key="cmp_btn")
+        rerun = b2.button("Run again", key="cmp_rerun", help="New model calls, replacing the stored readings.")
+        if run or rerun:
+            try:
+                with st.spinner("Reading the request without Anna's knowledge..."):
+                    get_result(req, False, fresh=rerun)
+                with st.spinner("Reading it again with Anna's knowledge..."):
+                    get_result(req, True, fresh=rerun)
+                SS.cmp_id = req["id"]
+            except Exception as exc:  # noqa: BLE001
+                st.error(str(exc))
 
-    kb, ka = cache_key(req, False), cache_key(req, True)
-    if SS.cmp_id == req["id"] and kb in SS.cache and ka in SS.cache:
-        before, after = SS.cache[kb], SS.cache[ka]
-        customer = interpreter.load_customer(req["customer_id"])
-        bi, ai = before["interpretations"], after["interpretations"]
-        lines = {i["drive"]: f"Line {i['line']} ({i['equipment'].lower()})" for i in customer["installed_base"]}
-        gold = (req.get("gold") or {}).get("part")
+        kb, ka = cache_key(req, False), cache_key(req, True)
+        if SS.cmp_id == req["id"] and kb in SS.cache and ka in SS.cache:
+            before, after = SS.cache[kb], SS.cache[ka]
+            customer = interpreter.load_customer(req["customer_id"])
+            bi, ai = before["interpretations"], after["interpretations"]
+            lines = {i["drive"]: f"Line {i['line']} ({i['equipment'].lower()})" for i in customer["installed_base"]}
+            gold = (req.get("gold") or {}).get("part")
 
-        left, right = st.columns(2, gap="large")
-        with left:
-            with st.container(border=True):
-                st.markdown("#### ❌ Without Anna's knowledge")
-                st.caption("No learned knowledge. This is what a newcomer, or a plain chatbot, would do.")
-                if bi:
-                    b = bi[0]
-                    wrong = (b["part"] != gold) if gold else (ai and b["part"] != ai[0]["part"])
-                    where = lines.get(b["current_part"], "")
-                    if wrong:
-                        st.markdown(f"### :red[~~{b['part']}~~ {'· ~~' + where + '~~' if where else ''}]")
-                        st.error("Wrong reading: acting on it means sending the wrong part.")
-                    else:
-                        st.markdown(f"### {b['part']} {'· ' + where if where else ''}")
-                show_result(before, customer, key="before", show_rules=False)
+            left, right = st.columns(2, gap="large")
+            with left:
+                with st.container(border=True):
+                    st.markdown("#### ❌ Without Anna's knowledge")
+                    st.caption("No learned knowledge. This is what a newcomer, or a plain chatbot, would do.")
+                    if bi:
+                        b = bi[0]
+                        wrong = (b["part"] != gold) if gold else (ai and b["part"] != ai[0]["part"])
+                        where = lines.get(b["current_part"], "")
+                        if wrong:
+                            st.markdown(f"### :red[~~{b['part']}~~ {'· ~~' + where + '~~' if where else ''}]")
+                            st.error("Wrong reading: acting on it means sending the wrong part.")
+                        else:
+                            st.markdown(f"### {b['part']} {'· ' + where if where else ''}")
+                    show_result(before, customer, key="before", show_rules=False)
 
-        with right:
-            with st.container(border=True):
-                st.markdown("#### ✅ With Anna's knowledge")
-                st.caption("The same request, read with the knowledge Anna and the team taught the system.")
-                if ai:
-                    a = ai[0]
-                    where = lines.get(a["current_part"], "")
-                    st.markdown(f"### :green[{a['part']} {'· ' + where if where else ''}]")
-                show_result(after, customer, key="after")
+            with right:
+                with st.container(border=True):
+                    st.markdown("#### ✅ With Anna's knowledge")
+                    st.caption("The same request, read with the knowledge Anna and the team taught the system.")
+                    if ai:
+                        a = ai[0]
+                        where = lines.get(a["current_part"], "")
+                        st.markdown(f"### :green[{a['part']} {'· ' + where if where else ''}]")
+                    show_result(after, customer, key="after")
 
-        if req.get("gold"):
-            with st.container(border=True):
-                st.markdown("#### 🎯 What Anna would say")
-                gold_box(req, customer)
-                gp = req["gold"].get("part", "")
-                checks = []
-                for name, res in (("Without Anna's knowledge", bi), ("With Anna's knowledge", ai)):
-                    if res:
-                        ok = res[0]["part"] == gp
-                        checks.append(f"{'✅' if ok else '❌'} {name}: {res[0]['part']}")
-                if checks:
-                    st.caption("  ·  ".join(checks))
+            if req.get("gold"):
+                with st.container(border=True):
+                    st.markdown("#### 🎯 What Anna would say")
+                    gold_box(req, customer)
+                    gp = req["gold"].get("part", "")
+                    checks = []
+                    for name, res in (("Without Anna's knowledge", bi), ("With Anna's knowledge", ai)):
+                        if res:
+                            ok = res[0]["part"] == gp
+                            checks.append(f"{'✅' if ok else '❌'} {name}: {res[0]['part']}")
+                    if checks:
+                        st.caption("  ·  ".join(checks))
 
-        st.caption(f"Confidence: {scoring.LEGEND}. Calculated from checked evidence, not the model's own opinion. "
-                   "Without learned knowledge it can never reach Proceed.")
-        if ADMIN:
-            st.caption("Tab 2 shows exactly these readings for the same request. Use 'Run again' for a new model call.")
-        if ADMIN and st.button("Save these readings as the backup for the event table"):
-            save_reading(req, False, before)
-            save_reading(req, True, after)
-            st.success("Saved. Turn on 'Use saved results' under Presenter tools to show them without calling the model.")
+            st.caption(f"Confidence: {scoring.LEGEND}. Calculated from checked evidence, not the model's own opinion. "
+                       "Without learned knowledge it can never reach Proceed.")
+            if ADMIN:
+                st.caption("The Interpret tab shows exactly these readings for the same request. Use 'Run again' for a new model call.")
+            if ADMIN and st.button("Save these readings as the backup for the event table"):
+                save_reading(req, False, before)
+                save_reading(req, True, after)
+                st.success("Saved. Turn on 'Use saved results' under Presenter tools to show them without calling the model.")
 
 # ---- tab 2: interpret & verify -----------------------------------------------
 with tab_interpret:
@@ -624,7 +629,7 @@ with tab_rules:
     in_use = [r for r in all_rules if not is_removed(r)]
     removed = [r for r in all_rules if is_removed(r)]
     if not in_use:
-        st.info("No knowledge in use. Correct an interpretation in tab 2 and approve the proposed knowledge.")
+        st.info("No knowledge in use. Correct an interpretation in the Interpret tab and approve the proposed knowledge.")
     for r in in_use:
         rule_card(r, removable=True)
     if removed:
@@ -647,82 +652,83 @@ ACTION_LABEL = {
     "picked alternative": "🔀 Picked another reading",
 }
 
-with tab_catchup:
-    log = rules_store.load_log()
-    acct = interpreter.load_customer(interpreter.list_customers()[0])
-    if acct.get("previous_account_managers"):
-        st.info(f"**{acct['account_manager']}** is the account manager for {acct['name']} since "
-                f"{acct.get('account_manager_since', '')} (previously {', '.join(acct['previous_account_managers'])}). "
-                f"{acct['account_manager']} now reviews the open drafts.")
-    with st.expander("Change the account manager (for example if Anna does not come back)"):
-        st.caption("The new account manager becomes responsible for this customer's knowledge, "
-                   "including the drafts that are not confirmed yet. Confirmed knowledge stays as it is.")
-        new_mgr = st.text_input("New account manager", "Mikko" if acct["account_manager"] != "Mikko" else "",
-                                key="new_mgr")
-        if st.button(f"Make {new_mgr or '…'} the account manager", key="transfer_btn",
-                     disabled=not new_mgr.strip() or new_mgr.strip() == acct["account_manager"]):
-            rules_store.transfer_account(acct["customer_id"], new_mgr, acct["account_manager"])
-            clear_results()
-            st.rerun()
-    st.subheader("What happened while you were away")
-    st.caption("Everything the covering specialist confirmed or corrected, and the knowledge it created. "
-               "Review the new knowledge: keep it, flag it, or remove it.")
-    if not log:
-        st.info("Nothing handled yet. Confirm or correct a reading in tab 2 and it will appear here.")
-    else:
-        new_ids = [e["rule_id"] for e in log if e.get("rule_id")]
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Requests handled", len(log))
-        m2.metric("Confirmed", sum(e.get("action") == "confirmed" for e in log))
-        m3.metric("Corrected", sum(e.get("action", "") != "confirmed" for e in log))
-        m4.metric("Drafts to review", sum(1 for i in dict.fromkeys(new_ids)
-                                          if any(r["rule_id"] == i and is_draft(r) for r in rules_store.load_rules())))
+if tab_catchup is not None:
+    with tab_catchup:
+        log = rules_store.load_log()
+        acct = interpreter.load_customer(interpreter.list_customers()[0])
+        if acct.get("previous_account_managers"):
+            st.info(f"**{acct['account_manager']}** is the account manager for {acct['name']} since "
+                    f"{acct.get('account_manager_since', '')} (previously {', '.join(acct['previous_account_managers'])}). "
+                    f"{acct['account_manager']} now reviews the open drafts.")
+        with st.expander("Change the account manager (for example if Anna does not come back)"):
+            st.caption("The new account manager becomes responsible for this customer's knowledge, "
+                       "including the drafts that are not confirmed yet. Confirmed knowledge stays as it is.")
+            new_mgr = st.text_input("New account manager", "Mikko" if acct["account_manager"] != "Mikko" else "",
+                                    key="new_mgr")
+            if st.button(f"Make {new_mgr or '…'} the account manager", key="transfer_btn",
+                         disabled=not new_mgr.strip() or new_mgr.strip() == acct["account_manager"]):
+                rules_store.transfer_account(acct["customer_id"], new_mgr, acct["account_manager"])
+                clear_results()
+                st.rerun()
+        st.subheader("What happened while you were away")
+        st.caption("Everything the covering specialist confirmed or corrected, and the knowledge it created. "
+                   "Review the new knowledge: keep it, flag it, or remove it.")
+        if not log:
+            st.info("Nothing handled yet. Confirm or correct a reading in the Interpret tab and it will appear here.")
+        else:
+            new_ids = [e["rule_id"] for e in log if e.get("rule_id")]
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Requests handled", len(log))
+            m2.metric("Confirmed", sum(e.get("action") == "confirmed" for e in log))
+            m3.metric("Corrected", sum(e.get("action", "") != "confirmed" for e in log))
+            m4.metric("Drafts to review", sum(1 for i in dict.fromkeys(new_ids)
+                                              if any(r["rule_id"] == i and is_draft(r) for r in rules_store.load_rules())))
 
-        by_id = {r["rule_id"]: r for r in rules_store.load_rules()}
-        fresh = [by_id[i] for i in dict.fromkeys(new_ids) if i in by_id and not is_removed(by_id[i])]
-        drafts = [r for r in fresh if is_draft(r)]
-        others = [r for r in fresh if not is_draft(r)]
-        if drafts:
-            st.markdown(f"#### Drafts to review ({len(drafts)})")
-            if user != owner_of(drafts[0]):
-                st.info(f"Switch the sidebar to {owner_of(drafts[0])} to confirm, edit or reject these drafts.")
-            for r in drafts:
+            by_id = {r["rule_id"]: r for r in rules_store.load_rules()}
+            fresh = [by_id[i] for i in dict.fromkeys(new_ids) if i in by_id and not is_removed(by_id[i])]
+            drafts = [r for r in fresh if is_draft(r)]
+            others = [r for r in fresh if not is_draft(r)]
+            if drafts:
+                st.markdown(f"#### Drafts to review ({len(drafts)})")
+                if user != owner_of(drafts[0]):
+                    st.info(f"Switch the sidebar to {owner_of(drafts[0])} to confirm, edit or reject these drafts.")
+                for r in drafts:
+                    with st.container(border=True):
+                        st.markdown(f"**Draft {r['rule_id']}** by {r.get('taught_by', '')} · created {r.get('created', '')}")
+                        st.caption(f"Source: {r.get('learned_from', '')}")
+                        can_review = user == owner_of(r)
+                        if can_review and r.get("taught_by") == user:
+                            st.caption("You wrote this draft before you became the account manager. "
+                                       "Confirm it only if you have checked it with the customer.")
+                        text = st.text_area("Knowledge (edit if needed)", r["text"], key=f"draft_text_{r['rule_id']}",
+                                            disabled=not can_review)
+                        c1, c2 = st.columns(2)
+                        if c1.button("Confirm", key=f"draft_ok_{r['rule_id']}", type="primary", disabled=not can_review):
+                            rules_store.confirm_draft(r["rule_id"], confirmed_by=user, new_text=text)
+                            clear_results()
+                            st.rerun()
+                        if c2.button("Reject", key=f"draft_no_{r['rule_id']}", disabled=not can_review,
+                                     help="Not used any more. It can be restored in the Knowledge learned tab."):
+                            rules_store.delete_rule(r["rule_id"])
+                            clear_results()
+                            st.rerun()
+            if others:
+                st.markdown("#### Knowledge already confirmed")
+                for r in others:
+                    rule_card(r, removable=True, key_prefix="catchup_")
+
+            st.markdown("#### Requests handled (newest first)")
+            for e in reversed(log):
                 with st.container(border=True):
-                    st.markdown(f"**Draft {r['rule_id']}** by {r.get('taught_by', '')} · created {r.get('created', '')}")
-                    st.caption(f"Source: {r.get('learned_from', '')}")
-                    can_review = user == owner_of(r)
-                    if can_review and r.get("taught_by") == user:
-                        st.caption("You wrote this draft before you became the account manager. "
-                                   "Confirm it only if you have checked it with the customer.")
-                    text = st.text_area("Knowledge (edit if needed)", r["text"], key=f"draft_text_{r['rule_id']}",
-                                        disabled=not can_review)
-                    c1, c2 = st.columns(2)
-                    if c1.button("Confirm", key=f"draft_ok_{r['rule_id']}", type="primary", disabled=not can_review):
-                        rules_store.confirm_draft(r["rule_id"], confirmed_by=user, new_text=text)
-                        clear_results()
-                        st.rerun()
-                    if c2.button("Reject", key=f"draft_no_{r['rule_id']}", disabled=not can_review,
-                                 help="Not used any more. It can be restored in tab 3."):
-                        rules_store.delete_rule(r["rule_id"])
-                        clear_results()
-                        st.rerun()
-        if others:
-            st.markdown("#### Knowledge already confirmed")
-            for r in others:
-                rule_card(r, removable=True, key_prefix="catchup_")
-
-        st.markdown("#### Requests handled (newest first)")
-        for e in reversed(log):
-            with st.container(border=True):
-                when = e.get("time", "").replace("T", " ")[:16]
-                label = ACTION_LABEL.get(e.get("action", ""), e.get("action", ""))
-                st.markdown(f"**{label}** · {when} · request #{e.get('request_id', '')} from {e.get('sender', '')}")
-                st.markdown(f"“{e.get('message', '')}”")
-                st.caption(f"Assistant's reading: {e.get('reading', '')}")
-                if e.get("correction"):
-                    st.markdown(f"**What the customer meant:** {e['correction']}")
-                if e.get("rule_id"):
-                    st.markdown(f"💡 New knowledge: **{e['rule_id']}**")
+                    when = e.get("time", "").replace("T", " ")[:16]
+                    label = ACTION_LABEL.get(e.get("action", ""), e.get("action", ""))
+                    st.markdown(f"**{label}** · {when} · request #{e.get('request_id', '')} from {e.get('sender', '')}")
+                    st.markdown(f"“{e.get('message', '')}”")
+                    st.caption(f"Assistant's reading: {e.get('reading', '')}")
+                    if e.get("correction"):
+                        st.markdown(f"**What the customer meant:** {e['correction']}")
+                    if e.get("rule_id"):
+                        st.markdown(f"💡 New knowledge: **{e['rule_id']}**")
 
 
 # ---- tab 5: handover before a holiday ---------------------------------------------
@@ -754,55 +760,56 @@ def handover_review(source: str) -> None:
         st.rerun()
 
 
-with tab_handover:
-    ho_customer = interpreter.load_customer(interpreter.list_customers()[0])
-    owner = ho_customer["account_manager"]
-    st.subheader(f"{owner} hands over {ho_customer['name']} before her holiday")
-    st.caption("Three short steps, about 15 minutes. Everything saved here is Anna's own, confirmed knowledge. "
-               "It is what the covering colleague starts with, before any request arrives.")
-    if user != owner:
-        st.info(f"The handover is done by {owner}. Switch the sidebar to {owner} to save knowledge here.")
-    if SS.ho_saved:
-        st.success(SS.ho_saved)
-    can_save = user == owner
+if tab_handover is not None:
+    with tab_handover:
+        ho_customer = interpreter.load_customer(interpreter.list_customers()[0])
+        owner = ho_customer["account_manager"]
+        st.subheader(f"{owner} hands over {ho_customer['name']} before her holiday")
+        st.caption("Three short steps, about 15 minutes. Everything saved here is Anna's own, confirmed knowledge. "
+                   "It is what the covering colleague starts with, before any request arrives.")
+        if user != owner:
+            st.info(f"The handover is done by {owner}. Switch the sidebar to {owner} to save knowledge here.")
+        if SS.ho_saved:
+            st.success(SS.ho_saved)
+        can_save = user == owner
 
-    st.markdown("#### Step 1 · In Anna's own words")
-    notes = st.text_area("The most important things to know about this customer, and how to handle them",
-                         key="ho_notes", height=150,
-                         placeholder="e.g. Teemu calls Line 4 'the bakery line'. Never offer IP20 drives: "
-                                     "they have washdown areas. Sari needs a PO number on every quote.")
-    if st.button("Turn my notes into knowledge items", key="ho_notes_btn", disabled=not (can_save and notes.strip())):
-        with st.spinner("Splitting the notes into knowledge items..."):
-            SS.ho_props = {"source": "Anna's notes", "customer_id": ho_customer["customer_id"], "owner": owner,
-                           "items": rules_store.extract_knowledge(ho_customer, notes)}
-    handover_review("Anna's notes")
+        st.markdown("#### Step 1 · In Anna's own words")
+        notes = st.text_area("The most important things to know about this customer, and how to handle them",
+                             key="ho_notes", height=150,
+                             placeholder="e.g. Teemu calls Line 4 'the bakery line'. Never offer IP20 drives: "
+                                         "they have washdown areas. Sari needs a PO number on every quote.")
+        if st.button("Turn my notes into knowledge items", key="ho_notes_btn", disabled=not (can_save and notes.strip())):
+            with st.spinner("Splitting the notes into knowledge items..."):
+                SS.ho_props = {"source": "Anna's notes", "customer_id": ho_customer["customer_id"], "owner": owner,
+                               "items": rules_store.extract_knowledge(ho_customer, notes)}
+        handover_review("Anna's notes")
 
-    st.markdown("#### Step 2 · Mikko's questions")
-    st.caption("Mikko asks what he is unsure about. Anna answers.")
-    mq = st.text_input("Mikko's question", key="ho_mq",
-                       placeholder="e.g. What does Teemu mean when he writes 'the usual'?")
-    ma = st.text_area("Anna's answer", key="ho_ma")
-    if st.button("Turn the answer into knowledge", key="ho_m_btn", disabled=not (can_save and mq.strip() and ma.strip())):
-        with st.spinner("Turning the answer into knowledge..."):
-            SS.ho_props = {"source": "Mikko's question", "customer_id": ho_customer["customer_id"], "owner": owner,
-                           "items": rules_store.extract_knowledge(ho_customer, f"Question: {mq}\nAnswer: {ma}")}
-    handover_review("Mikko's question")
+        st.markdown("#### Step 2 · Mikko's questions")
+        st.caption("Mikko asks what he is unsure about. Anna answers.")
+        mq = st.text_input("Mikko's question", key="ho_mq",
+                           placeholder="e.g. What does Teemu mean when he writes 'the usual'?")
+        ma = st.text_area("Anna's answer", key="ho_ma")
+        if st.button("Turn the answer into knowledge", key="ho_m_btn", disabled=not (can_save and mq.strip() and ma.strip())):
+            with st.spinner("Turning the answer into knowledge..."):
+                SS.ho_props = {"source": "Mikko's question", "customer_id": ho_customer["customer_id"], "owner": owner,
+                               "items": rules_store.extract_knowledge(ho_customer, f"Question: {mq}\nAnswer: {ma}")}
+        handover_review("Mikko's question")
 
-    st.markdown("#### Step 3 · The assistant's questions")
-    st.caption("The assistant reads the customer data and the knowledge captured so far, and asks about what is still missing.")
-    if st.button("Ask me what is still missing", key="ho_q_btn"):
-        with st.spinner("Looking for gaps in the customer data..."):
-            ctx = interpreter._customer_text(ho_customer, "")
-            SS.ho_questions = rules_store.suggest_questions(ho_customer, ctx)
-    if SS.ho_questions:
-        answers = []
-        for i, q in enumerate(SS.ho_questions):
-            a = st.text_area(q, key=f"ho_qa_{i}")
-            if a.strip():
-                answers.append(f"Question: {q}\nAnswer: {a}")
-        if st.button("Turn my answers into knowledge", key="ho_qa_btn", disabled=not (can_save and answers)):
-            with st.spinner("Turning the answers into knowledge..."):
-                SS.ho_props = {"source": "the assistant's questions", "customer_id": ho_customer["customer_id"],
-                               "owner": owner, "items": rules_store.extract_knowledge(ho_customer, "\n\n".join(answers))}
-    handover_review("the assistant's questions")
+        st.markdown("#### Step 3 · The assistant's questions")
+        st.caption("The assistant reads the customer data and the knowledge captured so far, and asks about what is still missing.")
+        if st.button("Ask me what is still missing", key="ho_q_btn"):
+            with st.spinner("Looking for gaps in the customer data..."):
+                ctx = interpreter._customer_text(ho_customer, "")
+                SS.ho_questions = rules_store.suggest_questions(ho_customer, ctx)
+        if SS.ho_questions:
+            answers = []
+            for i, q in enumerate(SS.ho_questions):
+                a = st.text_area(q, key=f"ho_qa_{i}")
+                if a.strip():
+                    answers.append(f"Question: {q}\nAnswer: {a}")
+            if st.button("Turn my answers into knowledge", key="ho_qa_btn", disabled=not (can_save and answers)):
+                with st.spinner("Turning the answers into knowledge..."):
+                    SS.ho_props = {"source": "the assistant's questions", "customer_id": ho_customer["customer_id"],
+                                   "owner": owner, "items": rules_store.extract_knowledge(ho_customer, "\n\n".join(answers))}
+        handover_review("the assistant's questions")
 
