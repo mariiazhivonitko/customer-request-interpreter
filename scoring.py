@@ -81,6 +81,26 @@ def _reading_line(interp: dict, customer: dict):
     return next((str(i["line"]) for i in customer["installed_base"] if i["drive"] == part), None)
 
 
+def machine_link(interp: dict, customer: dict, message: str, knowledge: list):
+    """Does anything connect the message to the machine this reading is about?
+    Returns (True, how) or (False, 'Line 1 (mixer)'). Unknown message -> (True, '')."""
+    msg = (message or "").lower()
+    part = interp.get("current_part") or interp.get("part")
+    item = next((i for i in customer["installed_base"] if i["drive"] == part), None)
+    if not msg or item is None:
+        return True, ""
+    line, equip = str(item["line"]), item["equipment"].lower()
+    if equip in msg or f"line {line}" in msg:
+        return True, "the message names the machine"
+    for h in customer["history"]:  # a PO or order number from the message that belongs to this machine
+        if part in h["text"] and any(tok in h["text"] for tok in re.findall(r"\b\d{3,}\b", msg)):
+            return True, f"the message refers to {h['id']}"
+    for r in matching_rules(knowledge, message):  # learned knowledge links the wording to this line
+        if line in re.findall(r"\bLine (\d+)", r.get("text", "")):
+            return True, f"{r['rule_id']} links the wording to Line {line}"
+    return False, f"Line {line} ({equip})"
+
+
 def score(interp: dict, alternatives: list, missing: list, customer: dict, all_rules: list,
           message: str = "") -> dict:
     """Returns {value, band, colour, reasons: [(points, text)], rules_used, ignored}.
@@ -151,13 +171,26 @@ def score(interp: dict, alternatives: list, missing: list, customer: dict, all_r
                 matches.append(i)
         elif i.startswith("L") and i not in base_ids:
             ignored.append(i)
+    # The code also finds a past order for this drive on this machine itself, so a model that
+    # forgot to cite it does not lose the points.
+    machine = next((m for m in customer["installed_base"] if m["drive"] == interp.get("current_part")), None)
+    if not matches and machine:
+        words = (machine["equipment"].lower(), f"line {machine['line']}")
+        matches = [h["id"] for h in customer["history"]
+                   if any(p in h["text"] for p in parts) and any(w in h["text"].lower() for w in words)][-1:]
     if matches:
         total += W_HISTORY
         reasons.append((W_HISTORY, f"Customer history mentions this drive ({', '.join(matches)})"))
     else:
         reasons.append((0, "No past order backs this drive"))
 
-    # 3. missing information and other possible readings
+    # 3. is the machine itself backed by the message?
+    linked, how = machine_link(interp, customer, message, own)
+    if not linked:
+        total += W_GAP
+        reasons.append((W_GAP, f"Nothing in the message points to {how}"))
+
+    # 4. missing information and other possible readings
     missing = [m for m in missing if str(m).strip()][:2]
     if not missing:
         total += W_COMPLETE
@@ -165,7 +198,9 @@ def score(interp: dict, alternatives: list, missing: list, customer: dict, all_r
     for m in missing:
         total += W_GAP
         reasons.append((W_GAP, f"Missing: {m}"))
-    for alt in alternatives[:2]:
+    # Machines the code added because the message names none are the same doubt as the
+    # "nothing points to" line above, so they are shown but not counted again.
+    for alt in [a for a in alternatives if not a.get("added_by_code")][:2]:
         total += W_GAP
         reasons.append((W_GAP, f"Other possible reading: {alt.get('part', '')}"))
 

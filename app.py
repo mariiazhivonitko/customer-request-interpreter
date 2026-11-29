@@ -6,8 +6,10 @@ Both tabs share one stored result per request and condition (with / without rule
 so the Compare tab and the Interpret tab always show the same reading.
 "Run again" makes a new model call on purpose.
 """
+import copy
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 
 import streamlit as st
@@ -50,23 +52,71 @@ ADMIN = False  # "Presenter tools" switch in the sidebar; set below
 
 
 # ---- shared results ---------------------------------------------------------
-def load_saved() -> dict:
-    if SAVED_FILE.exists() and SAVED_FILE.read_text(encoding="utf-8").strip():
-        return json.loads(SAVED_FILE.read_text(encoding="utf-8"))
-    return {}
+# A reading depends on the request AND on the knowledge in the prompt. The same request can be
+# read before and after a correction, so the knowledge state is part of every key.
+SAVED = {}        # saved backup readings, filled below when "Use saved results" is on
+use_saved = False
 
 
-def save_saved(data: dict) -> None:
-    SAVED_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+def knowledge_state(customer_id: str, use_rules: bool) -> str:
+    """e.g. 'r001v1 r002v1 r005v1-draft', or 'no-knowledge'."""
+    if not use_rules:
+        return "no-knowledge"
+    items = rules_store.rules_for_customer(customer_id)
+    return " ".join(f"{r['rule_id']}v{r.get('version', 1)}{'-draft' if r.get('status') == 'draft' else ''}"
+                    for r in sorted(items, key=lambda r: r["rule_id"])) or "none"
+
+
+def reading_key(req: dict, use_rules: bool) -> str:
+    """Model-independent key, used for saved backups."""
+    return f"{req['id']}|{req['text']}|{knowledge_state(req['customer_id'], use_rules)}"
 
 
 def cache_key(req: dict, use_rules: bool) -> str:
-    return f"{config.MODEL}|{req['id']}|{req['text']}|{'rules' if use_rules else 'no_rules'}"
+    return f"{config.MODEL}|{reading_key(req, use_rules)}"
+
+
+def load_saved() -> list:
+    """Saved backup readings: [{key, request, knowledge, model, saved_at, result}]."""
+    if not (SAVED_FILE.exists() and SAVED_FILE.read_text(encoding="utf-8").strip()):
+        return []
+    data = json.loads(SAVED_FILE.read_text(encoding="utf-8"))
+    if isinstance(data, dict) and "entries" in data:
+        return data["entries"]
+    # older format {request id: {model, before, after}}: 'after' counts for today's knowledge
+    entries = []
+    by_id = {r["id"]: r for r in interpreter.load_requests()}
+    for rid, pair in data.items():
+        r = by_id.get(int(rid))
+        if not r:
+            continue
+        for use, res in ((False, pair.get("before")), (True, pair.get("after"))):
+            if res:
+                entries.append({"key": reading_key(r, use), "request": r,
+                                "knowledge": knowledge_state(r["customer_id"], use), "model": pair.get("model", ""),
+                                "saved_at": "", "result": res})
+    return entries
+
+
+def save_reading(req: dict, use_rules: bool, result: dict) -> None:
+    """Save one reading as a backup. Replaces only a reading for the same request and knowledge."""
+    key = reading_key(req, use_rules)
+    entries = [e for e in load_saved() if e["key"] != key]
+    entries.append({"key": key, "request": {k: req[k] for k in ("id", "customer_id", "sender", "text")},
+                    "knowledge": knowledge_state(req["customer_id"], use_rules), "model": config.MODEL,
+                    "saved_at": datetime.now().isoformat(timespec="seconds"), "result": result})
+    SAVED_FILE.write_text(json.dumps({"version": 2, "entries": entries}, indent=2, ensure_ascii=False) + "\n",
+                          encoding="utf-8")
 
 
 def get_result(req: dict, use_rules: bool, fresh: bool = False):
-    """Returns (result, came_from_store). Calls the model only when needed."""
+    """Returns (result, came_from_store). With 'Use saved results' on, a saved reading for the same
+    request and knowledge is always used (no model call); otherwise the model is called when needed."""
     key = cache_key(req, use_rules)
+    rkey = reading_key(req, use_rules)
+    if use_saved and rkey in SAVED:
+        SS.cache[key] = copy.deepcopy(SAVED[rkey])
+        return SS.cache[key], True
     if not fresh and key in SS.cache:
         return SS.cache[key], True
     res = interpreter.interpret(req, use_rules=use_rules)
@@ -266,7 +316,9 @@ def show_result(result: dict, customer: dict, key: str, show_rules: bool = True)
             for step in result["next_steps"]:
                 st.markdown(f"- {step}")
     if len(interps) > 1:
-        with st.expander(f"Other possible readings ({len(interps) - 1})"):
+        st.markdown("**Other possible readings:**  \n" + "  \n".join(
+            f"• `{alt['part']}` · {alt['summary']} · {alt['score']['value']}%" for alt in interps[1:]))
+        with st.expander("Why these other readings?"):
             for alt in interps[1:]:
                 st.markdown(f"**{alt['summary']}**  \nPart `{alt['part']}` · {score_line(alt['score'])}")
                 for e in alt["evidence"]:
@@ -316,6 +368,7 @@ with st.sidebar:
         st.caption(f"Temperature {config.TEMPERATURE} · server `{config.BASE_URL}`")
         SS.opt_use_saved = st.toggle("Use saved results (no model call)", value=SS.opt_use_saved,
                                      help="For the event table: both tabs show the saved good run.")
+        st.caption(f"Saved readings: {len(load_saved())}. Save them in tab 1 or tab 2 while the model is running.")
         SS.opt_use_rules = st.toggle("Use learned knowledge (tab 2)", value=SS.opt_use_rules,
                                      help="Only affects tab 2. The Compare tab always shows both.")
         st.divider()
@@ -329,14 +382,8 @@ with st.sidebar:
     use_saved = SS.opt_use_saved
     use_rules = SS.opt_use_rules
 
-# saved runs go into the shared store, so both tabs show them
-if use_saved:
-    by_id = {r["id"]: r for r in interpreter.load_requests()}
-    for rid, pair in load_saved().items():
-        r = by_id.get(int(rid))
-        if r:
-            SS.cache.setdefault(cache_key(r, False), pair["before"])
-            SS.cache.setdefault(cache_key(r, True), pair["after"])
+# saved backup readings, used instead of the model when "Use saved results" is on
+SAVED = {e["key"]: e["result"] for e in load_saved()} if use_saved else {}
 
 st.title("Customer Request Interpreter")
 st.caption("Anna is on holiday and Mikko covers her customers. A customer sends a vague request. "
@@ -421,9 +468,8 @@ with tab_compare:
         if ADMIN:
             st.caption("Tab 2 shows exactly these readings for the same request. Use 'Run again' for a new model call.")
         if ADMIN and st.button("Save these readings as the backup for the event table"):
-            saved = load_saved()
-            saved[str(req["id"])] = {"model": config.MODEL, "before": before, "after": after}
-            save_saved(saved)
+            save_reading(req, False, before)
+            save_reading(req, True, after)
             st.success("Saved. Turn on 'Use saved results' under Presenter tools to show them without calling the model.")
 
 # ---- tab 2: interpret & verify -----------------------------------------------
@@ -474,6 +520,13 @@ with tab_interpret:
                         "The assistant only sees the customer data, like a newcomer would.")
         if ADMIN:
             st.caption("Stored reading" if SS.result_from_cache else "New model call")
+            st.caption(f"Knowledge in the prompt: {knowledge_state(req['customer_id'], use_rules)}")
+            if st.button("Save this reading as the backup", key="save_interp",
+                         help="Saved per request and knowledge state, so a reading before and after a "
+                              "correction are kept separately. Other saved readings are not changed."):
+                save_reading(req, use_rules, result)
+                st.success("Saved. With 'Use saved results' on, this reading is shown for the same request "
+                           "and the same knowledge, without calling the model.")
         show_result(result, customer, key="interpret")
         interps = result["interpretations"]
         if interps:

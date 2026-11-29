@@ -26,6 +26,7 @@ so a model's self-reported confidence cannot be trusted. Code: `scoring.py`.
 | Nothing needed is missing | +20 | The model listed no missing specs |
 | Each missing spec | −15 | At most 2 counted |
 | Each other possible reading | −15 | At most 2 counted |
+| Nothing in the message points to the machine | −15 | The message does not name the machine or line, does not refer to one of its orders, and no knowledge item links the wording to it. The app then also says so under "Not sure about" and lists the other machines as possible readings |
 
 Only the strongest cited knowledge item counts.
 

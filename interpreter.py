@@ -43,9 +43,9 @@ How to think:
    current_part and change afterwards).
 6. options = add-on options (such as a module) that the history or installed base
    shows for the same machine.
-7. Give 1 to 3 interpretations, best first. Add an alternative only if the facts
-   really support another reading. If learned knowledge settles the question, give
-   only one interpretation.
+7. Give 1 to 3 interpretations, best first. If the message does not clearly name
+   the machine, add the other machines it could be as alternatives. If learned
+   knowledge settles the question, give only one interpretation.
 8. In 'evidence' list the ids you relied on (for example h4, L1, r001), each with a
    short reason. Always include the id of every knowledge item (r...) you applied.
 9. Suggest ONE question the specialist can ask the customer by phone to confirm.
@@ -54,6 +54,8 @@ How to think:
 11. missing_specs = facts needed to choose the part that are NOT given below (for
     example the power of a new motor). Empty list if the part follows from the facts.
     Questions about urgency or fault codes go to 'uncertainties', not here.
+    uncertainties = what you are not sure about (for example which machine is meant,
+    or whether the line is down). Leave it empty only if nothing is unclear.
 12. In 'reasoning', first write one or two sentences: which machine, which drive is
     installed now, and what the sender's wording means. Then fill the other fields.
 
@@ -343,5 +345,33 @@ def interpret(request: dict, use_rules: bool = True) -> dict:
     result["prompt"] = prompt  # handy for debugging in the UI
     result["message"] = request["text"]
     result["used_knowledge"] = bool(use_rules)
+    add_machine_doubt(result, customer, rule_list)
     add_scores(result, customer)
     return result
+
+
+def add_machine_doubt(result: dict, customer: dict, rule_list: list) -> None:
+    """If nothing in the message points to the machine of the top reading, say so and list the
+    other machines as possible readings, so the specialist sees the doubt even when the model
+    did not mention it."""
+    interps = result["interpretations"]
+    if not interps:
+        return
+    linked, where = scoring.machine_link(interps[0], customer, result.get("message", ""), rule_list)
+    if linked:
+        return
+    note = f"The message does not say which machine is meant: {where} is a guess."
+    if note not in result["uncertainties"]:
+        result["uncertainties"].insert(0, note)
+    have = {it["current_part"] for it in interps} | {it["part"] for it in interps}
+    for item in customer["installed_base"]:
+        if len(interps) >= 4 or item["drive"] in have:
+            continue
+        interps.append({
+            "summary": f"Line {item['line']} ({item['equipment'].lower()}): same drive {item['drive']}",
+            "part": item["drive"], "options": [], "current_part": item["drive"], "change": "same",
+            "added_by_code": True,
+            "evidence": [f"{item['id']}: installed drive {item['drive']} (added by code: the message "
+                         f"does not rule out this machine)"],
+        })
+        have.add(item["drive"])
