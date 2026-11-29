@@ -7,6 +7,6 @@
     "reading": "PD-FC-110: same rating as the current PD-FC-110, with Profinet module",
     "action": "corrected",
     "correction": "For Valkama, when Teemu says 'the bakery line' he means Line 4, the packaging line.",
-    "rule_id": "r001"
+    "rule_id": "r005"
   }
 ]

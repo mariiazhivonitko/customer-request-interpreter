@@ -23,6 +23,10 @@ st.set_page_config(page_title="Customer Request Interpreter", layout="wide", ini
 SAVED_FILE = Path(__file__).parent / "data" / "saved_results.json"
 STATE_LABEL = {"active": "🟢 active", "fading": "🟡 fading", "flagged": "🟠 flagged", "inactive": "⚪ inactive"}
 
+
+def is_removed(rule: dict) -> bool:
+    return rule.get("status") == "removed"
+
 SS = st.session_state
 for key, default in [("cache", {}), ("result", None), ("result_from_cache", False), ("request", None),
                      ("proposal", None), ("note", None), ("cmp_id", None),
@@ -151,7 +155,8 @@ def rule_card(rule: dict, removable: bool = False) -> None:
             elif c1.button("Flag for review", key=f"flag_{rule['rule_id']}"):
                 rules_store.set_status(rule["rule_id"], "flagged")
                 st.rerun()
-            if c2.button("Remove", key=f"del_{rule['rule_id']}"):
+            if c2.button("Remove", key=f"del_{rule['rule_id']}",
+                         help="Stops using this knowledge. You can restore it below; its number is never reused."):
                 rules_store.delete_rule(rule["rule_id"])
                 clear_results()
                 st.rerun()
@@ -255,7 +260,7 @@ def available_models() -> list:
 # ---- sidebar ---------------------------------------------------------------
 with st.sidebar:
     user = st.text_input("Specialist on duty", "Mikko", help="Shown as the person who added new knowledge.")
-    st.caption(f"Learned rules: {len(rules_store.load_rules())}")
+    st.caption(f"Knowledge items: {sum(not is_removed(r) for r in rules_store.load_rules())}")
     st.divider()
     ADMIN = st.toggle("Presenter tools", value=False,
                       help="Model choice, saved results, the knowledge switch, reset and debug views. "
@@ -523,7 +528,20 @@ with tab_rules:
     st.caption("Confirmations make knowledge stronger. Knowledge not confirmed for a year starts to fade. "
                "Flagged knowledge waits for its owner to review it.")
     all_rules = rules_store.load_rules()
-    if not all_rules:
-        st.info("No knowledge yet. Correct an interpretation in tab 2 and approve the proposed knowledge.")
-    for r in all_rules:
+    in_use = [r for r in all_rules if not is_removed(r)]
+    removed = [r for r in all_rules if is_removed(r)]
+    if not in_use:
+        st.info("No knowledge in use. Correct an interpretation in tab 2 and approve the proposed knowledge.")
+    for r in in_use:
         rule_card(r, removable=True)
+    if removed:
+        with st.expander(f"Removed knowledge ({len(removed)})"):
+            st.caption("Not used for readings. Restore an item to use it again; it keeps its number.")
+            for r in removed:
+                with st.container(border=True):
+                    st.markdown(f"**Knowledge {r['rule_id']}** · removed {r.get('removed_on', '')}")
+                    st.write(r["text"])
+                    if st.button("Restore", key=f"restore_{r['rule_id']}"):
+                        rules_store.restore_rule(r["rule_id"])
+                        clear_results()
+                        st.rerun()

@@ -1,7 +1,7 @@
 # Customer Request Interpreter (Demola prototype)
 
 Flow: vague customer message -> interpretation card with evidence -> specialist
-confirms or corrects -> correction becomes an approved rule -> next similar request is
+confirms or corrects -> correction becomes an approved knowledge item -> next similar request is
 interpreted better -> Anna sees a catch-up when she returns.
 
 All company and customer data is fictional.
@@ -32,27 +32,27 @@ Switching to Qwen or another model = change `LLM_MODEL` (or `config.py`). Nothin
 
 | File | Purpose |
 |---|---|
-| `app.py` | Streamlit UI (interpret & verify, rules learned, Anna's catch-up) |
-| `interpreter.py` | Builds the prompt from customer data + rules, calls the model |
-| `rules.py` | Rule proposal (model), saving rules, interaction log |
+| `app.py` | Streamlit UI (compare before/after, interpret & verify, knowledge learned) |
+| `interpreter.py` | Builds the prompt from customer data + knowledge items, calls the model |
+| `rules.py` | Knowledge proposal (model), saving knowledge items, interaction log |
 | `llm.py` | LM Studio / OpenAI-compatible client with JSON handling |
 | `config.py` | Model name, server address, temperature |
 | `try_one.py` | Terminal test for one request |
 | `data/customers/valkama.json` | Fictional customer: contacts, installed base, history with sources |
 | `data/products.json` | Fictional product catalogue |
 | `data/test_requests.json` | Requests with gold answers (`split`: train / heldout) |
-| `data/rules.json` | Learned rules (starts empty) |
+| `data/rules.json` | Learned knowledge items (Reset restores Anna's starting knowledge from `data/knowledge_seed.json`) |
 | `data/log.json` | Created automatically, feeds the catch-up tab |
 
 ## Event demo (1–2 minutes, Compare tab)
 
 1. Tab 1 "Compare: before / after", request #7 ("The bakery line drive is acting up again"). Click **Compare**.
-2. Left: without Anna's knowledge the reading is crossed out (wrong line). Right: with her rule r002 it is
+2. Left: without Anna's knowledge the reading is crossed out (wrong line). Right: with knowledge item r005 it is
    Line 4, PD-FC-040, with the score and a "Why this score?" box.
 3. Before the event: run it live once, click **Save this run as the backup**, then switch on
    **Use saved results** in the sidebar so the table demo never depends on the model.
 
-Confidence is calculated in `scoring.py` from evidence (learned rule +40, past order +30,
+Confidence is calculated in `scoring.py` from evidence (learned knowledge item +40, past order +30,
 nothing missing +20, each missing spec or other reading -15). The model no longer rates itself.
 Full explanation: [docs/confidence.md](docs/confidence.md).
 
@@ -60,12 +60,12 @@ Full explanation: [docs/confidence.md](docs/confidence.md).
 
 1. Tab 1, request #1 ("same as before but a bit bigger. Rush."). Show the card and the evidence.
 2. Call result: the drive must also include the Profinet module. Choose **Correct**, write the reason, submit.
-3. Review the proposed rule, approve it.
-4. Select request #2 ("like the mixer one but smaller") and interpret again. The rule is used.
-5. Tab 2: the rule with its origin. Tab 3: Anna's catch-up.
+3. Review the proposed knowledge item, approve it.
+4. Select request #2 ("like the mixer one but smaller") and interpret again. The knowledge item is used.
+5. Tab 3: the knowledge item with its origin.
 
 Use the sidebar button to reset to zero before every rehearsal.
-Tip: toggle "Use learned rules" off to show the before/after behaviour.
+Tip: toggle "Use learned knowledge" off to show the before/after behaviour.
 
 ## Tuning a small model
 

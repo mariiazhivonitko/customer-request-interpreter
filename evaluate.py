@@ -6,7 +6,7 @@
     python evaluate.py --split heldout    # only requests marked heldout
     python evaluate.py --rules-only       # skip the no-rules baseline (faster)
 
-It uses the rules currently saved in data/rules.json for the "with_rules" condition,
+It uses the knowledge items currently saved in data/rules.json for the "with_rules" condition,
 so run it after you have taught the system. Results are printed and saved to
 results/eval_<time>.csv and results/eval_<time>.md (the .md table can be pasted into Notion).
 
@@ -133,11 +133,11 @@ def main(argv=None) -> None:
     saved = [r for r in rules_store.load_rules() if r.get("status") == "approved"]
     print(f"Model: {config.MODEL}")
     print(f"{len(requests)} requests x {len(conditions)} condition(s) x {args.repeat} run(s). "
-          f"Approved rules in use for 'with_rules': {len(saved)}")
+          f"Approved knowledge items in use for 'with_rules': {len(saved)}")
     for r in saved:
         print(f"  {r['rule_id']}: {r['text']}")
     if not saved and not args.rules_only:
-        print("  (no rules saved yet, so both conditions will behave the same)")
+        print("  (no knowledge items saved yet, so both conditions will behave the same)")
     print()
 
     started = time.time()

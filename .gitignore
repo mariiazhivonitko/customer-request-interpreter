@@ -1,0 +1,23 @@
+# Python virtual environment (recreate with: python -m venv .venv && pip install -r requirements.txt)
+.venv/
+venv/
+env/
+
+# Python cache files
+__pycache__/
+*.py[cod]
+
+# macOS
+.DS_Store
+
+# Editors
+.vscode/
+.idea/
+
+# Secrets and local settings (never commit these)
+.env
+.streamlit/secrets.toml
+
+# Temporary files
+*.patch
+*.log

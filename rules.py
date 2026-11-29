@@ -83,15 +83,31 @@ def propose_rule(customer_name: str, message: str, interpretation: dict, correct
     return {"text": f"For {customer_name}: {correction}", "line": "all"}
 
 
+def _id_number(rule_id) -> int:
+    try:
+        return int(str(rule_id).lstrip("r"))
+    except ValueError:
+        return 0
+
+
+def next_rule_id(rules=None) -> str:
+    """Knowledge ids are never reused. Removed items keep their record, and numbers
+    used by Anna's starting knowledge or mentioned in the log stay taken, so r005
+    always means the same item. Only 'Reset knowledge and log' starts numbering again
+    (after Anna's starting knowledge, so the first new item is r005)."""
+    rules = load_rules() if rules is None else rules
+    used = [r.get("rule_id", "") for r in rules]
+    used += [r.get("rule_id", "") for r in _read(SEED_FILE, [])]
+    used += [e.get("rule_id", "") for e in load_log()]
+    highest = max([_id_number(i) for i in used if i] + [0])
+    return f"r{highest + 1:03d}"
+
+
 def add_rule(customer_id: str, text: str, line: str, learned_from: str, taught_by: str = "Specialist") -> dict:
     rules = load_rules()
-    used = {r["rule_id"] for r in rules}
-    n = len(rules) + 1
-    while f"r{n:03d}" in used:
-        n += 1
     today = date.today().isoformat()
     rule = {
-        "rule_id": f"r{n:03d}",
+        "rule_id": next_rule_id(rules),
         "scope": {"customer_id": customer_id, "line": line},
         "text": text.strip(),
         "taught_by": taught_by,
@@ -131,7 +147,23 @@ def set_status(rule_id: str, status: str) -> None:
 
 
 def delete_rule(rule_id: str) -> None:
-    _write(RULES_FILE, [r for r in load_rules() if r["rule_id"] != rule_id])
+    """Remove = mark as removed (not used any more, but kept so it can be restored
+    and its id is never given to another item)."""
+    rules = load_rules()
+    for r in rules:
+        if r["rule_id"] == rule_id:
+            r["status"] = "removed"
+            r["removed_on"] = date.today().isoformat()
+    _write(RULES_FILE, rules)
+
+
+def restore_rule(rule_id: str) -> None:
+    rules = load_rules()
+    for r in rules:
+        if r["rule_id"] == rule_id:
+            r["status"] = "approved"
+            r.pop("removed_on", None)
+    _write(RULES_FILE, rules)
 
 
 # ---- log (used for Anna's catch-up view) -------------------------------------
