@@ -80,9 +80,13 @@ def chat_json(prompt: str, schema: dict | None = None, name: str = "answer") -> 
                 messages=[{"role": "user", "content": content}], **kwargs
             )
             return extract_json(resp.choices[0].message.content)
-        except Exception as exc:  # noqa: BLE001 - we want to retry on anything
+        except Exception as exc:  # noqa: BLE001 - retry once on bad output
             last_error = exc
+            # A timeout or a missing server will not fix itself on a second try:
+            # stop now instead of making the user wait for the timeout twice.
+            if type(exc).__name__ in ("APITimeoutError", "APIConnectionError"):
+                break
     raise RuntimeError(
-        f"The model call failed twice. Is the LM Studio server running and is the "
+        f"The model call failed. Is the LM Studio server running and is the "
         f"model name '{config.MODEL}' correct? Last error: {last_error}"
     )

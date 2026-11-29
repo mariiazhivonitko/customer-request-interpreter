@@ -130,7 +130,7 @@ def main(argv=None) -> None:
         sys.exit("No requests selected.")
 
     conditions = [("with_rules", True)] if args.rules_only else [("no_rules", False), ("with_rules", True)]
-    saved = [r for r in rules_store.load_rules() if r.get("status") == "approved"]
+    saved = [r for r in rules_store.load_rules() if r.get("status") in ("approved", "draft")]
     print(f"Model: {config.MODEL}")
     print(f"{len(requests)} requests x {len(conditions)} condition(s) x {args.repeat} run(s). "
           f"Approved knowledge items in use for 'with_rules': {len(saved)}")
@@ -142,6 +142,9 @@ def main(argv=None) -> None:
 
     started = time.time()
     rows = evaluate(requests, conditions, args.repeat)
+    knowledge_ids = " ".join(r["rule_id"] for r in saved)
+    for row in rows:  # which knowledge was in the prompt, so every result can be traced later
+        row["knowledge_ids"] = knowledge_ids if row["condition"] == "with_rules" else ""
 
     print("\n=== Summary ===")
     summary = summarize(rows)
@@ -157,7 +160,8 @@ def main(argv=None) -> None:
         writer.writerows(rows)
     md_path = RESULTS_DIR / f"eval_{stamp}.md"
     md_path.write_text(
-        f"# Evaluation\n\nModel: `{config.MODEL}` · temperature {config.TEMPERATURE} · {stamp}\n\n" + markdown_table(rows) + "\n## Summary\n\n"
+        f"# Evaluation\n\nModel: `{config.MODEL}` · temperature {config.TEMPERATURE} · {stamp}\n\n"
+        f"Knowledge items used for with_rules: {knowledge_ids or 'none'}\n\n" + markdown_table(rows) + "\n## Summary\n\n"
         + "\n".join(f"- {line.strip()}" for line in summary) + "\n",
         encoding="utf-8",
     )
