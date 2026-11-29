@@ -1,75 +1,123 @@
-# Customer Request Interpreter (Demola prototype)
+# Customer Request Interpreter
 
-Flow: vague customer message -> interpretation card with evidence -> specialist
-confirms or corrects -> correction becomes an approved knowledge item -> next similar request is
-interpreted better -> Anna sees a catch-up when she returns.
+A prototype assistant that helps B2B account teams understand vague customer requests.
 
-All company and customer data is fictional.
+In long customer relationships, customers often write less than they mean ("same as before but a bit
+bigger", "the bakery line drive is acting up again"). Only a specialist who knows the customer can decode
+such a message. This prototype reads the request together with the customer's context, proposes what the
+customer most likely means, and shows the evidence so a person can verify it. When a specialist corrects
+a reading, the correction becomes reusable customer knowledge for the next request.
 
-## Run it
+This project was made as part of [Demola](https://www.demola.net) (Demola Oulu, autumn 2026).
+All companies, people and data in this repository are fictional.
 
-1. In LM Studio load `google/gemma-4-e4b`, open the **Developer** tab and **start the server**
-   (default address `http://localhost:1234`).
+## How it works
+
+1. **Interpret.** A local language model reads the message with the customer's installed base, order
+   history (each entry tagged with its source: ERP, email or call note) and learned knowledge. It decides
+   which machine the customer means and whether they want the same, a higher or a lower power rating.
+   Plain code then resolves the exact part from the catalogue.
+2. **Verify.** The app shows the reading, its evidence, what is uncertain and one question to ask the
+   customer. A confidence score is calculated in code from checkable evidence, not by the model
+   (see [docs/confidence.md](docs/confidence.md)). The specialist confirms, picks an alternative or
+   corrects the reading.
+3. **Learn.** A correction is turned into a proposed knowledge item. The specialist edits and approves
+   it, and it is added to the prompt for later requests from the same customer. Each item records who
+   taught it, where it came from and when it was last confirmed.
+
+The language model never makes the final decision; a person always does.
+
+## Requirements
+
+- Python 3.9 or newer
+- [LM Studio](https://lmstudio.ai) (or another OpenAI-compatible server) with a downloaded model.
+  The default is `qwen3.8-27b-mlx`; smaller models such as `google/gemma-4-e4b` also work and run faster.
+
+## Quick start
+
+1. In LM Studio, load a model, open the **Developer** tab and start the server
+   (default `http://localhost:1234`).
 2. In a terminal, in this folder:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python try_one.py 1              # quick check without the UI
-streamlit run app.py             # the demo
+
+python3 try_one.py 7               # one request in the terminal, to check the model answers
+streamlit run app.py               # the app, at http://localhost:8501
 ```
 
-If the model name in LM Studio is different, set it without editing code:
+The app has three tabs:
+
+- **Compare**: the same request read without and with learned knowledge.
+- **Interpret & verify**: the full confirm or correct workflow.
+- **Knowledge learned**: all knowledge items, with their origin and status.
+
+Model choice, saved results and **Reset knowledge and log** are under **Presenter tools** in the sidebar.
+
+## Configuration
+
+Settings live in `config.py` and can be overridden with environment variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LLM_MODEL` | `qwen3.8-27b-mlx` | Model name exactly as LM Studio shows it |
+| `LLM_BASE_URL` | `http://localhost:1234/v1` | OpenAI-compatible server address |
+| `LLM_TEMPERATURE` | `0` | Sampling temperature |
+| `LLM_MAX_TOKENS` | `4000` | Maximum length of one model answer |
+| `LLM_TIMEOUT` | `300` | Seconds to wait for one model call |
+
+Example: `LLM_MODEL="google/gemma-4-e4b" streamlit run app.py`
+
+## Evaluation
+
+`evaluate.py` runs the test requests in `data/test_requests.json` without and with learned knowledge,
+compares the chosen part and add-on options with the reference answers, and saves a CSV and a Markdown
+table in `results/`.
 
 ```bash
-LLM_MODEL="the-name-shown-in-lm-studio" streamlit run app.py
+python3 evaluate.py                 # all requests, one run each
+python3 evaluate.py --repeat 3      # three runs per request, to see how stable the model is
+python3 evaluate.py --split heldout # only requests not used to create knowledge items
 ```
 
-Switching to Qwen or another model = change `LLM_MODEL` (or `config.py`). Nothing else.
+The "with knowledge" condition uses the items currently saved in `data/rules.json`.
 
-## Files
+## Project structure
 
-| File | Purpose |
+| Path | Purpose |
 |---|---|
-| `app.py` | Streamlit UI (compare before/after, interpret & verify, knowledge learned) |
-| `interpreter.py` | Builds the prompt from customer data + knowledge items, calls the model |
-| `rules.py` | Knowledge proposal (model), saving knowledge items, interaction log |
-| `llm.py` | LM Studio / OpenAI-compatible client with JSON handling |
-| `config.py` | Model name, server address, temperature |
-| `try_one.py` | Terminal test for one request |
-| `data/customers/valkama.json` | Fictional customer: contacts, installed base, history with sources |
+| `app.py` | Streamlit interface |
+| `interpreter.py` | Builds the prompt, calls the model, resolves the part in code |
+| `scoring.py` | Evidence-based confidence score and bands |
+| `rules.py` | Knowledge items (propose, save, confirm, remove, restore) and the interaction log |
+| `llm.py` | Client for the OpenAI-compatible server, with JSON handling |
+| `config.py` | Model and server settings |
+| `evaluate.py`, `try_one.py` | Batch evaluation and a single-request terminal test |
+| `data/customers/` | Fictional customer: contacts, installed base, history with sources |
 | `data/products.json` | Fictional product catalogue |
-| `data/test_requests.json` | Requests with gold answers (`split`: train / heldout) |
-| `data/rules.json` | Learned knowledge items (Reset restores Anna's starting knowledge from `data/knowledge_seed.json`) |
-| `data/log.json` | Created automatically, feeds the catch-up tab |
+| `data/test_requests.json` | Test requests with reference answers (`split`: train or heldout) |
+| `data/rules.json` | Learned knowledge items |
+| `data/knowledge_seed.json` | Starting knowledge restored by **Reset knowledge and log** |
+| `docs/confidence.md` | How the confidence score is calculated |
+| `results/` | Saved evaluation runs |
 
-## Event demo (1–2 minutes, Compare tab)
+## Limitations
 
-1. Tab 1 "Compare: before / after", request #7 ("The bakery line drive is acting up again"). Click **Compare**.
-2. Left: without Anna's knowledge the reading is crossed out (wrong line). Right: with knowledge item r005 it is
-   Line 4, PD-FC-040, with the score and a "Why this score?" box.
-3. Before the event: run it live once, click **Save this run as the backup**, then switch on
-   **Use saved results** in the sidebar so the table demo never depends on the model.
+- Tested on one fictional customer and a small set of requests, so results are indicative only.
+- Confidence weights are hand-set starting values, not calibrated on real data.
+- The code checks that a cited knowledge item exists, not that it applies to the request.
 
-Confidence is calculated in `scoring.py` from evidence (learned knowledge item +40, past order +30,
-nothing missing +20, each missing spec or other reading -15). The model no longer rates itself.
-Full explanation: [docs/confidence.md](docs/confidence.md).
+## About the project
 
-## Full demo script (5 minutes)
+This prototype was developed as part of **Demola**, an innovation programme in which student teams work
+on real challenges from partner organisations. Our challenge was *"AI That Understands What a Customer
+Actually Means"*: how an AI assistant can use customer context to interpret ambiguous B2B requests,
+communicate its interpretation so a person can verify it, and keep the knowledge of experienced account
+specialists when they are away or move on.
 
-1. Tab 1, request #1 ("same as before but a bit bigger. Rush."). Show the card and the evidence.
-2. Call result: the drive must also include the Profinet module. Choose **Correct**, write the reason, submit.
-3. Review the proposed knowledge item, approve it.
-4. Select request #2 ("like the mixer one but smaller") and interpret again. The knowledge item is used.
-5. Tab 3: the knowledge item with its origin.
+### Team
 
-Use the sidebar button to reset to zero before every rehearsal.
-Tip: toggle "Use learned knowledge" off to show the before/after behaviour.
-
-## Tuning a small model
-
-- Keep `temperature` low (0.2).
-- If it returns weak readings, shorten the context in `data/customers/*.json` or make the history clearer.
-- The prompt is in `interpreter.py` (`INSTRUCTIONS`, `EXAMPLE`). Edit the wording there.
-- Use the "Debug: prompt sent to the model" expander in the UI to see exactly what the model got.
+- **Mariia Zhivonitko**
+- **Shaila Sharmin**
