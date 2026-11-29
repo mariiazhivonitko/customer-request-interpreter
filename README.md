@@ -21,9 +21,17 @@ All companies, people and data in this repository are fictional.
    customer. A confidence score is calculated in code from checkable evidence, not by the model
    (see [docs/confidence.md](docs/confidence.md)). The specialist confirms, picks an alternative or
    corrects the reading.
-3. **Learn.** A correction is turned into a proposed knowledge item. The specialist edits and approves
-   it, and it is added to the prompt for later requests from the same customer. Each item records who
-   taught it, where it came from and when it was last confirmed.
+3. **Learn.** Customer knowledge is captured at two moments:
+   - **Before a holiday**, the account manager hands the customer over: first her own notes in free form,
+     then answers to the covering colleague's questions, then answers to questions the assistant asks
+     about gaps in the data. This becomes confirmed knowledge.
+   - **During the holiday**, a correction by the covering colleague becomes a **draft**. Drafts are used
+     straight away but marked as not confirmed, and score lower, so they can never lead to "Proceed" on
+     their own. The account manager confirms, edits or rejects them when she returns. If she does not
+     return, a new account manager takes over the customer (in the catch-up tab) and reviews the open
+     drafts instead.
+
+   Each knowledge item records who taught it, where it came from and when it was last confirmed.
 
 The language model never makes the final decision; a person always does.
 
@@ -31,7 +39,7 @@ The language model never makes the final decision; a person always does.
 
 - Python 3.9 or newer
 - [LM Studio](https://lmstudio.ai) (or another OpenAI-compatible server) with a downloaded model.
-  The default is `qwen3.8-27b-mlx`; smaller models such as `google/gemma-4-e4b` also work and run faster.
+  The default is `google/gemma-4-e4b` (small and fast); larger models such as `qwen3.8-27b-mlx` also work.
 
 ## Quick start
 
@@ -48,12 +56,15 @@ python3 try_one.py 7               # one request in the terminal, to check the m
 streamlit run app.py               # the app, at http://localhost:8501
 ```
 
-The app has three tabs:
+The app has five tabs:
 
 - **Compare**: the same request read without and with learned knowledge.
 - **Interpret & verify**: the full confirm or correct workflow.
 - **Knowledge learned**: all knowledge items, with their origin and status.
+- **Anna's catch-up**: what happened while the account manager was away, and the drafts she reviews.
+- **Handover before holiday**: the three-step handover.
 
+Choose who is using the app (Mikko, covering, or Anna, the account manager) at the top of the sidebar.
 Model choice, saved results and **Reset knowledge and log** are under **Presenter tools** in the sidebar.
 
 ## Configuration
@@ -62,13 +73,13 @@ Settings live in `config.py` and can be overridden with environment variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LLM_MODEL` | `qwen3.8-27b-mlx` | Model name exactly as LM Studio shows it |
+| `LLM_MODEL` | `google/gemma-4-e4b` | Model name exactly as LM Studio shows it |
 | `LLM_BASE_URL` | `http://localhost:1234/v1` | OpenAI-compatible server address |
 | `LLM_TEMPERATURE` | `0` | Sampling temperature |
 | `LLM_MAX_TOKENS` | `4000` | Maximum length of one model answer |
 | `LLM_TIMEOUT` | `300` | Seconds to wait for one model call |
 
-Example: `LLM_MODEL="google/gemma-4-e4b" streamlit run app.py`
+Example: `LLM_MODEL="qwen3.8-27b-mlx" streamlit run app.py`
 
 ## Evaluation
 
@@ -91,7 +102,7 @@ The "with knowledge" condition uses the items currently saved in `data/rules.jso
 | `app.py` | Streamlit interface |
 | `interpreter.py` | Builds the prompt, calls the model, resolves the part in code |
 | `scoring.py` | Evidence-based confidence score and bands |
-| `rules.py` | Knowledge items (propose, save, confirm, remove, restore) and the interaction log |
+| `rules.py` | Knowledge items (propose, draft, confirm, remove, restore), handover helpers and the interaction log |
 | `llm.py` | Client for the OpenAI-compatible server, with JSON handling |
 | `config.py` | Model and server settings |
 | `evaluate.py`, `try_one.py` | Batch evaluation and a single-request terminal test |
@@ -107,7 +118,9 @@ The "with knowledge" condition uses the items currently saved in `data/rules.jso
 
 - Tested on one fictional customer and a small set of requests, so results are indicative only.
 - Confidence weights are hand-set starting values, not calibrated on real data.
-- The code checks that a cited knowledge item exists, not that it applies to the request.
+- Relevance is checked with simple rules: a knowledge item counts when its quoted wording (for example
+  'the bakery line') appears in the message, and counts against a reading that names a different line.
+  Items without quoted wording count when the model cites them.
 
 ## About the project
 

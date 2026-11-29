@@ -90,7 +90,13 @@ def list_customers() -> list[str]:
 
 
 def load_customer(customer_id: str) -> dict:
-    return load_json(DATA / "customers" / f"{customer_id}.json")
+    customer = load_json(DATA / "customers" / f"{customer_id}.json")
+    change = rules_store.account_owner_change(customer_id)  # a new account manager may have taken over
+    if change:
+        customer["account_manager"] = change["account_manager"]
+        customer["previous_account_managers"] = change.get("previous", [])
+        customer["account_manager_since"] = change.get("since", "")
+    return customer
 
 
 def load_products() -> dict:
@@ -171,7 +177,8 @@ def _rules_text(rule_list: list[dict]) -> str:
     for r in rule_list:
         line = r["scope"].get("line", "all")
         scope = "all lines" if line in (None, "all") else f"line {line}"
-        lines.append(f"- {r['rule_id']} ({scope}): {r['text']}")
+        draft = ", DRAFT: not yet confirmed by the account manager" if r.get("status") == "draft" else ""
+        lines.append(f"- {r['rule_id']} ({scope}{draft}): {r['text']}")
     return "\n".join(lines)
 
 
@@ -182,9 +189,20 @@ def build_prompt(customer: dict, request: dict, rule_list: list[dict], products:
         f"PRODUCT CATALOGUE\n{_catalogue_text(products)}\n\n"
         f"CUSTOMER\n{_customer_text(customer, request['sender'])}\n\n"
         f"{_rules_text(rule_list)}\n\n"
+        f"{_matched_text(rule_list, request['text'])}"
         f'MESSAGE from {request["sender"]}:\n"{request["text"]}"\n\n'
         f"Answer (JSON only):"
     )
+
+
+def _matched_text(rule_list: list, message: str) -> str:
+    """Point the model at knowledge whose wording appears in the message, so it is not overlooked."""
+    hits = scoring.matching_rules(rule_list, message)
+    if not hits:
+        return ""
+    ids = ", ".join(r["rule_id"] for r in hits)
+    return (f"IMPORTANT: this message uses wording covered by learned knowledge {ids}. "
+            f"Apply it and cite {ids} in 'evidence'.\n\n")
 
 
 def evidence_lookup(customer: dict, rule_list: list[dict]) -> dict[str, str]:
@@ -282,13 +300,32 @@ def normalize(result: dict, products: dict) -> dict:
     }
 
 
+def _message_of(result: dict) -> str:
+    """The customer message; older saved results only have it inside the prompt."""
+    if result.get("message"):
+        return result["message"]
+    m = re.search(r'MESSAGE from [^\n]*:\n"(.*)"\n', result.get("prompt", ""))
+    return m.group(1) if m else ""
+
+
+def _used_knowledge(result: dict) -> bool:
+    """Was learned knowledge in the prompt? Older saved results only show it inside the prompt."""
+    if "used_knowledge" in result:
+        return result["used_knowledge"]
+    prompt = result.get("prompt", "")
+    return not ("LEARNED KNOWLEDGE: none yet." in prompt or "APPROVED RULES: none yet." in prompt)
+
+
 def add_scores(result: dict, customer: dict) -> None:
-    """Evidence-based confidence for every interpretation (see scoring.py)."""
-    all_rules = rules_store.load_rules()
+    """Evidence-based confidence for every interpretation (see scoring.py).
+    Only knowledge that was in the prompt can count, so the 'without knowledge' reading
+    is never scored with knowledge the model did not have."""
+    all_rules = rules_store.load_rules() if _used_knowledge(result) else []
     interps = result["interpretations"]
     for k, it in enumerate(interps):
         others = interps[:k] + interps[k + 1:]
-        it["score"] = scoring.score(it, others, result["missing_specs"], customer, all_rules)
+        it["score"] = scoring.score(it, others, result["missing_specs"], customer, all_rules,
+                                    message=_message_of(result))
         it["confidence"] = it["score"]["value"] / 100  # kept for evaluate.py
 
 
@@ -302,7 +339,9 @@ def interpret(request: dict, use_rules: bool = True) -> dict:
     prompt = build_prompt(customer, request, rule_list, products)
     raw = llm.chat_json(prompt, schema=make_schema(products), name="interpretation")
     result = normalize(raw, products)
-    add_scores(result, customer)
     result["model"] = config.MODEL
     result["prompt"] = prompt  # handy for debugging in the UI
+    result["message"] = request["text"]
+    result["used_knowledge"] = bool(use_rules)
+    add_scores(result, customer)
     return result

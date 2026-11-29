@@ -61,5 +61,10 @@ column is a test case used to check the code, not a model run.
 ## Limitations
 
 - The weights are hand-set starting values, not calibrated. Change them at the top of `scoring.py`.
-- The code checks that a cited knowledge item exists, not that it really applies to the request.
+- A knowledge item with quoted customer wording (for example 'the bakery line') counts when that
+  wording is in the message, even if the model forgot to cite it, and does not count when it is not.
+  If the item names a production line and the reading is about another line, it costs 15 points.
+  Items without quoted wording count only when the model cites them.
+- Only knowledge that was in the prompt is scored, so the "without knowledge" reading never gets points
+  from knowledge the model did not see.
 - Next step: compare the scores with experienced specialists' judgements.
